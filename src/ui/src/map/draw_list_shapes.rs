@@ -46,6 +46,7 @@ impl DrawListShapes {
                         TextAlign::Left => Align2::LEFT_TOP,
                         TextAlign::Centre => Align2::CENTER_TOP,
                         TextAlign::CentreBottom => Align2::CENTER_BOTTOM,
+                        TextAlign::Middle => Align2::CENTER_CENTER,
                     };
                     let text = list.text_of(start, len);
                     painter.text(at(pos), anchor, text, FontId::proportional(size * scale), Self::colour(colour));

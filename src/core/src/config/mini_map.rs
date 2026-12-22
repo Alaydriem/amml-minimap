@@ -25,6 +25,7 @@ pub struct MiniMapConfig {
     pub show_nether_coordinates: bool,
     // turn the map so the player's facing is at the top
     pub rotate_with_player: bool,
+    pub show_north: bool,
 }
 
 impl Default for MiniMapConfig {
@@ -51,6 +52,7 @@ impl Default for MiniMapConfig {
             show_coordinates: true,
             show_nether_coordinates: true,
             rotate_with_player: false,
+            show_north: false,
         }
     }
 }

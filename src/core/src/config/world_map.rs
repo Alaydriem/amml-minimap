@@ -12,6 +12,7 @@ pub struct WorldMapConfig {
     pub show_nether_coordinates: bool,
     // turn the map so the player's facing is at the top
     pub rotate_with_player: bool,
+    pub show_north: bool,
     // waypoint names are drawn from this zoom up, in pixels per block
     pub waypoint_label_zoom: f32,
     // regions whose biomes the hover info keeps after reading them from disk
@@ -33,6 +34,7 @@ impl Default for WorldMapConfig {
             show_coordinates: true,
             show_nether_coordinates: true,
             rotate_with_player: false,
+            show_north: false,
             waypoint_label_zoom: 0.5,
             hover_biome_regions: 16,
             show_chunk_grid: false,

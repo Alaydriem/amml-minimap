@@ -170,6 +170,13 @@ section "mini_map" {
     default = false
     apply   = "Live"
   }
+  field "mini_map.show_north" {
+    label   = "Show north"
+    help    = "An N at the edge points north"
+    kind    = "bool"
+    default = false
+    apply   = "Live"
+  }
   field "mini_map.background_color" {
     label   = "Background"
     kind    = { color = { alpha = true, encoding = "PackedRgbaU32" } }
@@ -237,6 +244,13 @@ section "world_map" {
   }
   field "world_map.rotate_with_player" {
     label   = "Turn with the player"
+    kind    = "bool"
+    default = false
+    apply   = "Live"
+  }
+  field "world_map.show_north" {
+    label   = "Show north"
+    help    = "A compass in the corner points north"
     kind    = "bool"
     default = false
     apply   = "Live"

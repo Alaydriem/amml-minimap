@@ -1,5 +1,5 @@
 use minimap_core::config::Config;
-use minimap_core::services::draw::WaypointPainter;
+use minimap_core::services::draw::{NorthPainter, WaypointPainter};
 use minimap_core::services::waypoints::WaypointStore;
 use minimap_core::structs::Rgba;
 use minimap_core::structs::draw::{DrawCommand, DrawList, MinimapFrame, WorldMapFrame};
@@ -234,6 +234,58 @@ fn markers_grow_with_the_frame_text_size() {
     let doubled = top_y(&paint_minimap(&Config::default(), &big, &list)).unwrap();
     // the outline diamond's top sits (icon + outline) above the marker centre at y 120
     assert!(((120.0 - doubled) - 2.0 * (120.0 - normal)).abs() < 1e-3, "{normal} {doubled}");
+}
+
+fn with_north() -> WaypointPainter {
+    let mut config = Config::default();
+    config.mini_map.show_north = true;
+    WaypointPainter::new(&config)
+}
+
+// true when the box of a drawn name meets the box around the N
+fn covered_by_the_n(name: &str, at: (f32, f32), angle: f32) -> bool {
+    let (badge, radius) = NorthPainter::badge(DISC, 18.0, angle);
+    let half = name.chars().count() as f32 * 18.0 * 0.55 * 0.5;
+    (at.0 - badge.0).abs() < half + radius && at.1 < badge.1 + radius && at.1 + 18.0 > badge.1 - radius
+}
+
+#[test]
+fn edge_names_stay_clear_of_the_n_at_every_map_angle() {
+    let mut painter = with_north();
+    let far = waypoints(&[("Home", 0, -500), ("Village", 30, -600), ("Mine", -200, -500)]);
+    for step in 0..24 {
+        let angle = step as f32 * std::f32::consts::TAU / 24.0;
+        let mut draw = DrawList::new();
+        painter.paint_minimap(&minimap(angle), DISC, &far, &mut draw);
+        let names = texts(&draw);
+        assert_eq!(names.len(), 3);
+        for (name, at) in names {
+            assert!(!covered_by_the_n(&name, at, angle), "angle {angle}: {name} at {at:?}");
+        }
+    }
+}
+
+#[test]
+fn a_near_name_stays_clear_of_the_n_as_the_player_walks_away() {
+    let mut painter = with_north();
+    for blocks in 1..80 {
+        for angle in [0.0, 0.4, 3.0] {
+            let mut draw = DrawList::new();
+            painter.paint_minimap(&minimap(angle), DISC, &waypoints(&[("Village", 0, -blocks)]), &mut draw);
+            let (name, at) = texts(&draw).remove(0);
+            assert!(!covered_by_the_n(&name, at, angle), "{blocks} blocks, angle {angle}: {at:?}");
+        }
+    }
+}
+
+#[test]
+fn an_edge_name_keeps_its_place_when_the_n_is_off() {
+    let mut config = Config::default();
+    config.mini_map.show_north = false;
+    let mut draw = DrawList::new();
+    WaypointPainter::new(&config).paint_minimap(&minimap(0.0), DISC, &waypoints(&[("Home", 0, -500)]), &mut draw);
+    // 24 px inside the rim, less half the text height
+    assert!((texts(&draw)[0].1.1 - 35.0).abs() < 1e-3, "{:?}", texts(&draw));
 }
 
 #[test]

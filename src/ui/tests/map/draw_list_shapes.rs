@@ -91,6 +91,18 @@ fn text_commands_are_laid_out_with_their_string() {
 }
 
 #[test]
+fn middle_text_is_centred_on_its_anchor() {
+    let mut list = DrawList::new();
+    list.text((640.0, 20.0), 0xFFFF_FFFF, 18.0, TextAlign::Middle, "N");
+
+    let (out, _) = Frames::paint(&list, &[], 1.0);
+
+    let rect = out.text_rect("N").unwrap_or_default();
+    let middle = ((rect[0] + rect[2]) * 0.5, (rect[1] + rect[3]) * 0.5);
+    assert!((middle.0 - 640.0).abs() < 1.0 && (middle.1 - 20.0).abs() < 1.0, "{rect:?}");
+}
+
+#[test]
 fn map_shapes_divide_physical_pixels_by_the_pixels_per_point() {
     let mut list = DrawList::new();
     list.push(image(9));

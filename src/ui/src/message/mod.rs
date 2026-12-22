@@ -26,6 +26,7 @@ pub enum MinimapMessage {
     AxisX,
     AxisY,
     AxisZ,
+    North,
     NewWaypoint,
     EditWaypoint,
     Name,
@@ -62,6 +63,7 @@ impl Message for MinimapMessage {
         Self::AxisX,
         Self::AxisY,
         Self::AxisZ,
+        Self::North,
         Self::NewWaypoint,
         Self::EditWaypoint,
         Self::Name,
@@ -101,6 +103,7 @@ impl Message for MinimapMessage {
             Self::AxisX => "X",
             Self::AxisY => "Y",
             Self::AxisZ => "Z",
+            Self::North => "N",
             Self::NewWaypoint => "New waypoint",
             Self::EditWaypoint => "Edit waypoint",
             Self::Name => "NAME",
@@ -138,6 +141,7 @@ impl Message for MinimapMessage {
             Self::BlockAt => Some("The right-click menu title on open ground, in capitals: the block's x and z"),
             Self::Waypoint => Some("The right-click menu title on a waypoint that has no name, in capitals"),
             Self::AxisX | Self::AxisY | Self::AxisZ => Some("A world axis before its coordinate"),
+            Self::North => Some("The letter for north on the map; one letter if possible"),
             _ => None,
         }
     }

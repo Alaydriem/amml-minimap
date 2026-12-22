@@ -8,7 +8,8 @@ use minimap_core::services::camera::SmoothCamera;
 use minimap_core::services::cave::{LayerIds, LayerSelector};
 use minimap_core::services::draw::{
     CaveBadgePainter, ChunkGridPainter, ExploredMaskCache, GpuResidency, MapRotation, MinimapComposer, MinimapPainter,
-    RegionOrder, SlimeOverlayPainter, TextScale, TextureBudget, WaypointPainter, WorldMapLayout, WorldMapPainter,
+    NorthPainter, RegionOrder, SlimeOverlayPainter, TextScale, TextureBudget, WaypointPainter, WorldMapLayout,
+    WorldMapPainter,
 };
 use minimap_core::services::input::InputController;
 use minimap_core::services::ui::WaypointFilter;
@@ -23,6 +24,7 @@ use minimap_core::structs::view::{CameraPose, PlayerSnapshot, ViewState};
 use minimap_core::structs::waypoint::Waypoint;
 use minimap_ui::map::LayerTextures;
 use minimap_ui::runtime::LayerPainter;
+use minimap_ui::text::MapWords;
 
 use crate::services::{ExportService, HoverBiomeReader, WaypointSync};
 use crate::structs::{LayerInput, LayerPaint, LayerReply, Shared};
@@ -69,6 +71,10 @@ pub struct RenderSide {
     show_world_nether: bool,
     rotate_minimap: bool,
     rotate_world_map: bool,
+    north_minimap: bool,
+    north_world_map: bool,
+    // the letter for north in the language of the layer painted last; keeps its capacity
+    north_letter: String,
     max_updates: usize,
     grid: ChunkGridPainter,
     slime: SlimeOverlayPainter,
@@ -150,6 +156,9 @@ impl RenderSide {
             show_world_nether: world.show_nether_coordinates,
             rotate_minimap: config.mini_map.rotate_with_player,
             rotate_world_map: world.rotate_with_player,
+            north_minimap: config.mini_map.show_north,
+            north_world_map: world.show_north,
+            north_letter: String::new(),
             max_updates: world.max_new_textures_per_frame.max(1) as usize * 2,
             grid: ChunkGridPainter::new(&config.mini_map),
             slime: SlimeOverlayPainter::new(world.slime_cache_regions.max(1) as usize),
@@ -189,6 +198,8 @@ impl RenderSide {
         self.show_world_nether = world.show_nether_coordinates;
         self.rotate_minimap = config.mini_map.rotate_with_player;
         self.rotate_world_map = world.rotate_with_player;
+        self.north_minimap = config.mini_map.show_north;
+        self.north_world_map = world.show_north;
         self.grid = ChunkGridPainter::new(&config.mini_map);
         self.toggle_label.clone_from(&config.keys.toggle_world_map);
     }
@@ -243,6 +254,7 @@ impl RenderSide {
         let display = (input.width as f32, input.height as f32);
         let player = *Shared::lock(&self.shared.player);
         let view = *Shared::lock(&self.shared.view);
+        MapWords::write_north(ctx, &mut self.north_letter);
         let reply = match input.layer {
             MapLayer::Hud => {
                 self.hud.clear();
@@ -545,10 +557,17 @@ impl RenderSide {
         let mut draw = std::mem::take(&mut self.hud.draw);
         self.minimap.paint(&frame, &mut draw);
         let disc = self.minimap.disc(display.0);
-        self.cave_badge((disc.0.0, disc.0.1 - disc.1 + Self::BADGE_INSET), &mut draw);
+        let north_size = self.text_size * self.widget_scale;
+        // the cave badge starts below the place of the N at the top, at every map angle, so it does not move
+        // as the player turns
+        let north_depth = if self.north_minimap { NorthPainter::badge(disc, north_size, 0.0).1 * 2.0 } else { 0.0 };
+        self.cave_badge((disc.0.0, disc.0.1 - disc.1 + north_depth + Self::BADGE_INSET), &mut draw);
         let shown = Shared::lock(&self.shared.ui).waypoints_shown();
         let waypoints: &[Waypoint] = if shown { &self.waypoints } else { &[] };
         self.waypoint_painter.paint_minimap(&frame, disc, waypoints, &mut draw);
+        if self.north_minimap {
+            NorthPainter::paint_minimap(&mut draw, disc, north_size, frame.angle, &self.north_letter);
+        }
         self.hud.draw = draw;
     }
 
@@ -659,6 +678,9 @@ impl RenderSide {
         let waypoints: &[Waypoint] = if shown { &self.waypoints } else { &[] };
         self.waypoint_painter.paint_world_map(&frame, waypoints, &mut draw);
         Self::badge_for(&self.layers, layer, (display.0 * 0.5, Self::BADGE_INSET), self.text_size, &mut draw);
+        if self.north_world_map {
+            NorthPainter::paint_world_map(&mut draw, display, self.text_size, angle, &self.north_letter);
+        }
         let (left_pressed, right_pressed) = presses;
         if right_pressed && pointer_here && !over_panel {
             let target = match self.waypoint_painter.hit(&frame, waypoints, cursor) {

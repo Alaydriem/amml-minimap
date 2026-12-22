@@ -74,8 +74,10 @@ Settings are in the mod manager panel and saved to `mods/amml/@alaydriem/minimap
 | `mini_map.radius_chunks` | `5` | Minimap radius in chunks |
 | `mini_map.size_ratio` | `0.15` | Minimap size as a fraction of screen width |
 | `mini_map.rotate_with_player` | `false` | Rotate the minimap with the player |
+| `mini_map.show_north` | `false` | Show an N at the edge of the minimap that points north |
 | `mini_map.show_nether_coordinates` | `true` | Show Nether / Overworld coordinates |
 | `world_map.rotate_with_player` | `false` | Rotate the world map with the player |
+| `world_map.show_north` | `false` | Show a compass on the world map |
 | `world_map.show_chunk_grid` / `show_slime_chunks` | `false` | Chunk grid and slime chunks |
 | `waypoints.max_per_world` | `512` | Max waypoints per world |
 | `terrain.shadow.render_style` | Shadow map | Flat, Gradient or Shadow map |

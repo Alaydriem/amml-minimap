@@ -92,6 +92,10 @@ msgstr ""
 msgid "Z"
 msgstr ""
 
+#. The letter for north on the map; one letter if possible
+msgid "N"
+msgstr ""
+
 msgid "New waypoint"
 msgstr ""
 
