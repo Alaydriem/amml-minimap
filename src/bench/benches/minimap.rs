@@ -13,7 +13,8 @@ use minimap_core::services::bake::{ChunkBaker, RegionBaker};
 use minimap_core::services::biome::{BiomeKeyTable, BiomeResolver};
 use minimap_core::services::cave::{CaveSurface, LayerSelector};
 use minimap_core::services::draw::{
-    ChunkGridPainter, MinimapComposer, MinimapPainter, SlimeOverlayPainter, WaypointPainter, WorldMapPainter,
+    ChunkGridPainter, MinimapComposer, MinimapPainter, NorthPainter, SlimeOverlayPainter, WaypointPainter,
+    WorldMapPainter,
 };
 use minimap_core::services::export::{AreaLayout, AreaRow};
 use minimap_core::services::memory::{ChunkStore, TileStore};
@@ -393,6 +394,14 @@ impl MinimapBenches {
                 draw.clear();
                 painter.paint(&minimap, &mut draw);
                 waypoints.paint_minimap(&minimap, disc, store.waypoints(), &mut draw);
+                black_box(Self::pass(&ctx, &mut layer, &textures, &draw, None));
+            });
+        });
+        group.bench_function("minimap_north", |b| {
+            b.iter(|| {
+                draw.clear();
+                painter.paint(&minimap, &mut draw);
+                NorthPainter::paint_minimap(&mut draw, disc, minimap.font_size, minimap.angle, "N");
                 black_box(Self::pass(&ctx, &mut layer, &textures, &draw, None));
             });
         });

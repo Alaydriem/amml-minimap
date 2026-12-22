@@ -7,4 +7,6 @@ pub enum TextAlign {
     Centre,
     // anchor at the bottom-centre
     CentreBottom,
+    // anchor at the centre of the box
+    Middle,
 }

@@ -7,6 +7,7 @@ mod gpu_residency;
 mod map_rotation;
 mod minimap_composer;
 mod minimap_painter;
+mod north_painter;
 mod overlay_gate;
 mod region_order;
 mod slime_overlay_painter;

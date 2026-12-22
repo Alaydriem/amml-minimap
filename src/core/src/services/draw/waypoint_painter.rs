@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use crate::config::Config;
-use crate::services::draw::{MapRotation, WorldMapLayout};
+use crate::services::draw::{MapRotation, NorthPainter, WorldMapLayout};
 use crate::structs::Rgba;
 use crate::structs::draw::{DrawCommand, DrawList, MinimapFrame, TextAlign, WorldMapFrame};
 use crate::structs::waypoint::{Waypoint, WaypointIcon, WaypointId};
@@ -10,6 +10,7 @@ use crate::structs::waypoint::{Waypoint, WaypointIcon, WaypointId};
 pub struct WaypointPainter {
     enabled: bool,
     show_on_minimap: bool,
+    show_north: bool,
     max_edge_arrows: usize,
     label_zoom: f32,
     widget_scale: f32,
@@ -40,6 +41,8 @@ impl WaypointPainter {
     // the dark band around a label, in text sizes
     const BAND_PAD: f32 = 0.2;
     const MAX_STACK: usize = 8;
+    // a name that meets the N moves away from it in steps of this many text sizes
+    const NORTH_STEP: f32 = 0.25;
     const OUTLINE: Rgba = Rgba { r: 0, g: 0, b: 0, a: 255 };
     const TEXT: Rgba = Rgba { r: 255, g: 255, b: 255, a: 255 };
     const BAND: Rgba = Rgba { r: 0, g: 0, b: 0, a: 170 };
@@ -48,6 +51,7 @@ impl WaypointPainter {
         Self {
             enabled: config.waypoints.enabled,
             show_on_minimap: config.waypoints.enabled && config.waypoints.show_on_minimap,
+            show_north: config.mini_map.show_north,
             max_edge_arrows: config.waypoints.max_edge_arrows.max(0) as usize,
             label_zoom: config.world_map.waypoint_label_zoom,
             widget_scale: config.mini_map.widget_scale,
@@ -78,6 +82,8 @@ impl WaypointPainter {
         let turn = MapRotation::new(frame.angle, centre);
         let size = self.label_size(frame.font_size);
         let inside = radius - Self::ICON * ws;
+        let north =
+            self.show_north.then(|| NorthPainter::badge(disc, frame.font_size * self.widget_scale, frame.angle));
         for (index, waypoint) in waypoints.iter().enumerate().filter(|(_, w)| w.dim == frame.dim) {
             let dx = waypoint.x as f32 + 0.5 - frame.camera.x;
             let dz = waypoint.z as f32 + 0.5 - frame.camera.z;
@@ -87,7 +93,8 @@ impl WaypointPainter {
                 Self::marker(draw, at, waypoint, ws);
                 self.label.clear();
                 self.label.push_str(&waypoint.name);
-                self.place_label(draw, (at.0, at.1 - Self::ICON * ws - size * Self::LINE_HEIGHT), size);
+                let anchor = self.near_name_anchor(north, at, Self::ICON * ws, size);
+                self.place_label(draw, anchor, size);
             } else if waypoint.show_on_edge {
                 self.edge.push((distance, index));
             }
@@ -109,9 +116,63 @@ impl WaypointPainter {
             // the label is moved toward the centre by its own half width, so it stays inside the rim
             let reach = radius - (Self::ARROW_LENGTH + Self::EDGE_LABEL_INSET) * ws;
             let half = self.label_half(size);
-            let anchor = (centre.0 + dir.0 * (reach - half), centre.1 + dir.1 * reach - size * 0.5);
+            let at = |reach: f32| (centre.0 + dir.0 * (reach - half), centre.1 + dir.1 * reach - size * 0.5);
+            let anchor = at(self.reach_clear_of_north(north, reach, size, half, at));
             self.place_label(draw, anchor, size);
         }
+    }
+
+    // a label at `anchor`, stacked past the names already placed, meets the N; `north` is the badge's (centre, radius)
+    fn meets_north(&self, north: Option<((f32, f32), f32)>, anchor: (f32, f32), half: f32, size: f32) -> bool {
+        let Some((badge, radius)) = north else { return false };
+        let pad = size * Self::BAND_PAD;
+        // most names are to the side of the N and need no stacking here
+        if (anchor.0 - badge.0).abs() >= half + pad + radius {
+            return false;
+        }
+        let top = self.stacked_top(anchor, half, size);
+        top - pad < badge.1 + radius && top + size + pad > badge.1 - radius
+    }
+
+    // where the name of a marker inside the minimap goes: above the marker, or below it when the N is above
+    fn near_name_anchor(
+        &self,
+        north: Option<((f32, f32), f32)>,
+        marker: (f32, f32),
+        icon: f32,
+        size: f32,
+    ) -> (f32, f32) {
+        let half = self.label_half(size);
+        let above = (marker.0, marker.1 - icon - size * Self::LINE_HEIGHT);
+        if !self.meets_north(north, above, half, size) {
+            return above;
+        }
+        let mut below = (marker.0, marker.1 + icon + size * (Self::LINE_HEIGHT - 1.0));
+        for _ in 0..Self::MAX_STACK {
+            if !self.meets_north(north, below, half, size) {
+                break;
+            }
+            below.1 += size * Self::NORTH_STEP;
+        }
+        below
+    }
+
+    // how far from the centre an edge name goes: `reach`, or less when the name, stacked past the names
+    // already placed, would meet the N there
+    fn reach_clear_of_north(
+        &self,
+        north: Option<((f32, f32), f32)>,
+        reach: f32,
+        size: f32,
+        half: f32,
+        at: impl Fn(f32) -> (f32, f32),
+    ) -> f32 {
+        let step = (size * Self::NORTH_STEP).max(1.0);
+        let mut moved = reach;
+        while moved > step && self.meets_north(north, at(moved), half, size) {
+            moved -= step;
+        }
+        moved
     }
 
     // names are drawn from the configured zoom up
@@ -237,10 +298,8 @@ impl WaypointPainter {
         });
     }
 
-    // draws self.label centred on `anchor` on a dark band, moved up a line at a time past labels
-    // already placed, so a stacked name never covers the marker below it
-    fn place_label(&mut self, draw: &mut DrawList, anchor: (f32, f32), size: f32) -> (f32, f32, f32, f32) {
-        let half = self.label_half(size);
+    // the top of a label at `anchor`, moved up a line at a time past the labels already placed this frame
+    fn stacked_top(&self, anchor: (f32, f32), half: f32, size: f32) -> f32 {
         let mut top = anchor.1;
         for _ in 0..Self::MAX_STACK {
             let overlaps = self
@@ -252,6 +311,14 @@ impl WaypointPainter {
             }
             top -= size * Self::LINE_HEIGHT;
         }
+        top
+    }
+
+    // draws self.label centred on `anchor` on a dark band, moved up a line at a time past labels
+    // already placed, so a stacked name never covers the marker below it
+    fn place_label(&mut self, draw: &mut DrawList, anchor: (f32, f32), size: f32) -> (f32, f32, f32, f32) {
+        let half = self.label_half(size);
+        let top = self.stacked_top(anchor, half, size);
         self.placed.push((anchor.0 - half, top, anchor.0 + half, top + size));
         let pad = size * Self::BAND_PAD;
         draw.push(DrawCommand::RectFilled {

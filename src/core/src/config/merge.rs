@@ -16,6 +16,7 @@ impl ConfigMerge {
         world.show_coordinates = next.show_coordinates;
         world.show_nether_coordinates = next.show_nether_coordinates;
         world.rotate_with_player = next.rotate_with_player;
+        world.show_north = next.show_north;
         world.show_chunk_grid = next.show_chunk_grid;
         world.show_slime_chunks = next.show_slime_chunks;
         world.min_zoom = next.min_zoom;

@@ -319,6 +319,149 @@ fn text_grows_with_a_taller_screen() {
     runtime.shutdown();
 }
 
+fn north_world() -> SyntheticWorld {
+    let mut world = SyntheticWorld::new();
+    world.config.mini_map.show_north = true;
+    world.config.world_map.show_north = true;
+    world
+}
+
+fn north_is_drawn(frame: &Painted) -> bool {
+    draws_text(frame, "N")
+}
+
+#[test]
+fn the_n_is_on_both_maps_and_each_switch_removes_its_own() {
+    for (minimap, world_map) in [(true, true), (true, false), (false, true)] {
+        let mut world = SyntheticWorld::new();
+        world.config.mini_map.show_north = minimap;
+        world.config.world_map.show_north = world_map;
+        let runtime = world.runtime();
+        world.tick(&runtime);
+        world.draw(&runtime);
+        assert_eq!(north_is_drawn(&world.frame), minimap);
+        open_world_map(&mut world, &runtime);
+        assert!(world.frame.map_open());
+        assert_eq!(north_is_drawn(&world.frame), world_map);
+        runtime.shutdown();
+    }
+}
+
+#[test]
+fn a_live_settings_change_removes_the_n() {
+    let mut world = north_world();
+    let runtime = world.runtime();
+    world.tick(&runtime);
+    world.draw(&runtime);
+    assert!(north_is_drawn(&world.frame));
+    let mut config = world.config.clone();
+    config.mini_map.show_north = false;
+    config.world_map.show_north = false;
+    runtime.apply_settings(config);
+    world.draw(&runtime);
+    assert!(!north_is_drawn(&world.frame));
+    open_world_map(&mut world, &runtime);
+    assert!(!north_is_drawn(&world.frame));
+    runtime.shutdown();
+}
+
+// the top of the cave badge's band, and the last disc drawn as (centre, radius)
+fn cave_band_and_last_disc(frame: &Painted) -> (f32, ((f32, f32), f32)) {
+    let commands = &frame.draw.commands;
+    let band = commands.iter().find_map(|c| match c {
+        DrawCommand::RectFilled { p0, .. } => Some(p0.1),
+        _ => None,
+    });
+    let disc = commands.iter().rev().find_map(|c| match c {
+        DrawCommand::CircleFilled { centre, radius, .. } => Some((*centre, *radius)),
+        _ => None,
+    });
+    (band.expect("a cave band"), disc.expect("a disc"))
+}
+
+#[test]
+fn the_cave_badge_is_clear_of_the_n() {
+    for north in [true, false] {
+        let mut world = SyntheticWorld::new();
+        world.config.mini_map.show_north = north;
+        let runtime = world.runtime();
+        bind(&runtime, KeybindAction::ToggleCave, true);
+        world.tick(&runtime);
+        world.draw(&runtime);
+        // with the N off, the last disc is the minimap itself
+        let (band, (centre, radius)) = cave_band_and_last_disc(&world.frame);
+        if north {
+            assert!(band >= centre.1 + radius, "band {band}, badge {centre:?} {radius}");
+        } else {
+            assert!((band - (centre.1 - radius) - 8.0).abs() < 1e-3, "band {band}, map {centre:?} {radius}");
+        }
+        runtime.shutdown();
+    }
+}
+
+#[test]
+fn the_n_is_drawn_after_the_waypoints() {
+    let mut world = north_world();
+    let runtime = world.runtime();
+    world.run_until(&runtime, 50, |rt, _| rt.waypoints_loaded());
+    bind(&runtime, KeybindAction::AddWaypoint, true);
+    world.player.z += 200.0;
+    let on_edge = |frame: &Painted| texts(frame).iter().any(|text| text.starts_with("Waypoint 1"));
+    assert!(world.run_until(&runtime, 200, |_, frame| on_edge(frame)));
+    let draw = &world.frame.draw;
+    let last = draw.commands.iter().rev().find_map(|c| match c {
+        DrawCommand::Text { start, len, .. } => Some(draw.text_of(*start, *len)),
+        _ => None,
+    });
+    assert_eq!(last, Some("N"));
+    runtime.shutdown();
+}
+
+#[test]
+fn the_n_follows_the_language() {
+    let mut world = north_world();
+    let runtime = world.runtime();
+    world.hud.set_locale("en_XA");
+    world.tick(&runtime);
+    world.draw(&runtime);
+    assert!(!north_is_drawn(&world.frame));
+    assert!(texts(&world.frame).iter().any(|text| text.contains('\u{d1}')), "{:?}", texts(&world.frame));
+    runtime.shutdown();
+}
+
+// where the last N of the frame is, and the tip of the last arrow drawn
+fn letter_and_tip(frame: &Painted) -> ((f32, f32), (f32, f32)) {
+    let draw = &frame.draw;
+    let letter = draw.commands.iter().rev().find_map(|c| match c {
+        DrawCommand::Text { pos, start, len, .. } if draw.text_of(*start, *len) == "N" => Some(*pos),
+        _ => None,
+    });
+    let tip = draw.commands.iter().rev().find_map(|c| match c {
+        DrawCommand::TriangleFilled { a, .. } => Some(*a),
+        _ => None,
+    });
+    (letter.expect("the N"), tip.expect("an arrow"))
+}
+
+#[test]
+fn north_is_to_the_right_on_both_maps_when_the_player_faces_west_at_the_top() {
+    let mut world = north_world();
+    world.config.mini_map.rotate_with_player = true;
+    world.config.world_map.rotate_with_player = true;
+    world.player.yaw = 90.0;
+    let runtime = world.runtime();
+    world.tick(&runtime);
+    world.draw(&runtime);
+    let rect = world.frame.hud.rect;
+    let (letter, _) = letter_and_tip(&world.frame);
+    assert!(letter.0 > rect.center().x + rect.width() * 0.3, "{letter:?} {rect:?}");
+    assert!((letter.1 - rect.center().y).abs() < 0.5, "{letter:?} {rect:?}");
+    open_world_map(&mut world, &runtime);
+    let (letter, tip) = letter_and_tip(&world.frame);
+    assert!(tip.0 > letter.0 + 5.0 && (tip.1 - letter.1).abs() < 0.5, "{letter:?} {tip:?}");
+    runtime.shutdown();
+}
+
 const ESCAPE: i32 = 0x1B;
 const ENTER: i32 = 0x0D;
 const Z: i32 = 0x5A;
