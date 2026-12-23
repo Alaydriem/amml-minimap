@@ -37,8 +37,8 @@ impl BiomeResolver {
     }
 
     // sets the palette of every probed column; a run of equal IDs is looked up and placed once, and
-    // the rest of the run copies its slot. A column whose biome waits for the game's name or for the
-    // key table is marked for a retry, so the scan comes back for it soon; true when any column waits
+    // the rest of the run copies its slot. True when a biome waits for the game's name or for the key
+    // table, so the scan has to come back soon
     pub fn fill(&mut self, ids: &[u16; 256], surface: &mut ChunkSurface, table: &mut BiomeKeyTable) -> bool {
         // the run's ID, its first column and whether its biome waits
         let mut run: Option<(u16, usize, bool)> = None;
@@ -62,10 +62,7 @@ impl BiomeResolver {
                     waits
                 }
             };
-            if waits {
-                surface.set_retry(column, true);
-                waiting = true;
-            }
+            waiting |= waits;
         }
         if overflow {
             curia::debug!("a chunk has more biomes than a palette holds; the extra columns take its first biome", { slots: BiomePalette::SLOTS });

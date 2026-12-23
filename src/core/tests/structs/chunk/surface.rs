@@ -22,7 +22,7 @@ fn skipped_columns_keep_their_stored_values() {
     assert_eq!(merge.surface.height[ChunkSurface::index(3, 4)], 64);
     assert_eq!(merge.surface.height[ChunkSurface::index(4, 4)], 70);
     assert!(merge.needs_retry);
-    assert_eq!(merge.surface.height_range(), Some((70, 70)));
+    assert_eq!(merge.surface.height_range(), Some((64, 70)));
 }
 
 #[test]
@@ -127,4 +127,101 @@ fn a_rescan_with_the_same_palette_reports_no_biome_change() {
     probe.biome.set(0, Some(BiomeKey(1)));
     let stored = ChunkSurface::empty().merge(&probe).surface;
     assert_eq!(stored.merge(&probe).changes, ChangeKinds::NONE);
+}
+
+// a column whose data has not arrived: see-through, asking to be read again
+fn waiting_column(height: i16) -> ColumnSample {
+    ColumnSample::new(0, 0, height, height, true, 0)
+}
+
+#[test]
+fn a_column_still_waiting_keeps_the_final_stored_colour() {
+    let grey = TestSurfaces::grey(100);
+    let mut first = TestSurfaces::probe_flat(64, grey);
+    first.biome.set(0, Some(BiomeKey(2)));
+    let stored = ChunkSurface::empty().merge(&first).surface;
+
+    let mut probe = TestSurfaces::probe_flat(64, grey);
+    probe.write_column(0, waiting_column(48));
+    probe.biome.set(0, Some(BiomeKey(3)));
+    let merge = stored.merge(&probe);
+
+    assert_eq!(merge.surface.surface[0], grey);
+    assert_eq!((merge.surface.height[0], merge.surface.solid[0]), (64, 64));
+    assert_eq!(merge.surface.biome.key(0), Some(BiomeKey(2)));
+    assert!(!merge.surface.is_retry(0));
+    assert_eq!(merge.surface.height_range(), Some((64, 64)));
+    assert_eq!(merge.changes, ChangeKinds::NONE);
+    assert!(merge.needs_retry);
+
+    let column = stored.merge_column(0, waiting_column(48), Some(BiomeKey(3))).unwrap();
+    assert_eq!(column.surface, stored);
+    assert_eq!(column.changes, ChangeKinds::NONE);
+    assert!(column.needs_retry);
+}
+
+#[test]
+fn new_data_replaces_a_kept_column() {
+    let stored = TestSurfaces::stored_flat(64, TestSurfaces::grey(100));
+    let mut probe = TestSurfaces::probe_flat(64, TestSurfaces::grey(100));
+    probe.write_column(0, waiting_column(48));
+    let kept = stored.merge(&probe).surface;
+    assert_eq!(kept.surface[0], TestSurfaces::grey(100));
+
+    let changed = TestSurfaces::probe_flat(70, TestSurfaces::grey(50));
+    let merge = kept.merge(&changed);
+    assert_eq!((merge.surface.surface[0], merge.surface.height[0]), (TestSurfaces::grey(50), 70));
+    assert!(merge.changes.contains(ChangeKinds::COLOUR.union(ChangeKinds::HEIGHT)));
+
+    let sample = ColumnSample::new(TestSurfaces::grey(10), 0, 66, 66, false, 0);
+    let column = kept.merge_column(0, sample, None).unwrap();
+    assert_eq!((column.surface.surface[0], column.surface.height[0]), (TestSurfaces::grey(10), 66));
+}
+
+#[test]
+fn a_column_that_never_had_final_data_takes_the_waiting_sample() {
+    let mut probe = TestSurfaces::probe_flat(64, TestSurfaces::grey(100));
+    probe.write_column(0, waiting_column(48));
+    let first = ChunkSurface::empty().merge(&probe).surface;
+    assert!(first.is_retry(0));
+    assert_eq!(first.height[0], 48);
+
+    probe.write_column(0, waiting_column(32));
+    let next = first.merge(&probe);
+    assert_eq!(next.surface.height[0], 32);
+    assert!(next.surface.is_retry(0));
+
+    probe.set_skipped(0, true);
+    probe.set_retry(0, false);
+    assert!(next.surface.merge(&probe).surface.is_retry(0), "a skipped column keeps its waiting mark");
+}
+
+#[test]
+fn a_marked_column_that_shows_a_colour_is_not_replaced_by_a_see_through_one() {
+    let mut probe = TestSurfaces::probe_flat(64, TestSurfaces::grey(100));
+    probe.write_column(0, ColumnSample::new(TestSurfaces::grey(100), 0, 64, 64, true, 0));
+    let stored = ChunkSurface::empty().merge(&probe).surface;
+
+    probe.write_column(0, waiting_column(48));
+    let merge = stored.merge(&probe);
+
+    assert_eq!((merge.surface.surface[0], merge.surface.height[0]), (TestSurfaces::grey(100), 64));
+    assert_eq!(merge.changes, ChangeKinds::NONE);
+}
+
+#[test]
+fn a_waiting_water_colour_never_replaces_a_stored_colour() {
+    let grey = TestSurfaces::grey(100);
+    let mut probe = TestSurfaces::probe_flat(64, grey);
+    probe.write_column(0, ColumnSample::new(grey, 0, 64, 64, true, 0));
+    let stored = ChunkSurface::empty().merge(&probe).surface;
+
+    let water = ColumnSample::new(TestSurfaces::grey(20), 126 << 24, 48, 48, true, 0);
+    probe.write_column(0, water);
+    let merge = stored.merge(&probe);
+
+    assert_eq!((merge.surface.surface[0], merge.surface.water[0], merge.surface.height[0]), (grey, 0, 64));
+    assert_eq!(merge.changes, ChangeKinds::NONE);
+    assert!(merge.needs_retry);
+    assert_eq!(stored.merge_column(0, water, None).unwrap().surface, stored);
 }

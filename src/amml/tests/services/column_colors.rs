@@ -169,3 +169,22 @@ fn heights_retry_and_biome_come_from_the_sample() {
 
     assert_eq!((sample.height, sample.solid, sample.retry, sample.biome_id), (-12, -20, true, 7));
 }
+
+#[test]
+fn water_over_a_placeholder_shows_the_water_colour() {
+    let mut colors = Colors::new();
+    let sample = ColumnSample {
+        shown: FakeTerrain::PLACEHOLDER,
+        water: FakeTerrain::WATER,
+        water_color: Rgba { r: 10, g: 20, b: 30, a: 255 },
+        water_depth: 126,
+        flags: ColumnSample::RETRY,
+        ..FakeTerrain::stone()
+    };
+
+    let (sample, _) = colors.convert(sample, true);
+
+    assert_eq!(sample.surface, packed(Rgba { r: 10, g: 20, b: 30, a: 255 }));
+    assert_eq!(sample.water, CoreRgba::new(10, 20, 30, 0).packed() | (126 << 24));
+    assert!(sample.retry);
+}

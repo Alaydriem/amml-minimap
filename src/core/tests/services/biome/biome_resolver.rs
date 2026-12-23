@@ -26,6 +26,7 @@ fn unnamed_ids_are_unknown_and_ask_for_a_name() {
     let mut table = loaded();
     let (mut resolver, mut surface) = (BiomeResolver::new(), TestSurfaces::probe_flat(64, TestSurfaces::grey(100)));
     assert!(resolver.fill(&[7; 256], &mut surface, &mut table), "the chunk waits for a name");
+    assert!(!surface.any_retry(), "the mark says that block data is missing, not a name");
     assert!((0..256).all(|c| surface.biome.key(c).is_none()));
     let mut out = Vec::new();
     resolver.take_requests(&mut out);
