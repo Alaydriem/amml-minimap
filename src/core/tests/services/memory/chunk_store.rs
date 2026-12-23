@@ -1,6 +1,6 @@
 use minimap_core::services::memory::ChunkStore;
 use minimap_core::structs::biome::BiomeKey;
-use minimap_core::structs::chunk::{ChunkSurface, ColumnSample, ShadowMask};
+use minimap_core::structs::chunk::{ChangeKinds, ChunkSurface, ColumnSample, ShadowMask};
 use minimap_core::structs::pos::ChunkPos;
 use minimap_core::traits::{BakeEnvironment, ScanHistory};
 
@@ -175,4 +175,74 @@ fn the_memory_budget_counts_the_larger_surface() {
     assert_eq!(std::mem::size_of::<ChunkSurface>(), 3264);
     let cap = ChunkStore::capacity_for_budget(64 << 20, 1);
     assert!(cap * std::mem::size_of::<ChunkSurface>() <= 64 << 20);
+}
+
+// a grey chunk with every column final, and a probe of it whose first two columns have no data yet
+fn saved_and_waiting() -> (ChunkSurface, ChunkSurface) {
+    let saved = TestSurfaces::stored_flat(64, TestSurfaces::grey(10));
+    let mut probe = TestSurfaces::probe_flat(48, TestSurfaces::grey(100));
+    for i in 2..ChunkSurface::COLUMNS {
+        probe.write_column(i, ColumnSample::new(TestSurfaces::grey(100), 0, 64, 64, false, 0));
+    }
+    probe.write_column(0, ColumnSample::new(0, 0, 48, 48, true, 0));
+    probe.write_column(1, ColumnSample::new(0, 0, 48, 48, true, 0));
+    probe.set_skipped(1, true);
+    probe.set_retry(1, false);
+    (saved, probe)
+}
+
+#[test]
+fn a_saved_chunk_fills_the_columns_still_waiting() {
+    let mut store = ChunkStore::new(16);
+    let pos = ChunkPos::new(0, 0, 0);
+    let (saved, probe) = saved_and_waiting();
+    store.submit(pos, &probe, 1, pos, &mut Vec::new());
+    let written = store.journal_version(pos).unwrap();
+
+    let filled = store.fill_waiting(pos, &saved).expect("columns were waiting");
+
+    assert!(filled.changes.contains(ChangeKinds::COLOUR.union(ChangeKinds::HEIGHT)));
+    let surface = store.surface(pos).unwrap();
+    for i in 0..2 {
+        assert_eq!((surface.surface[i], surface.height[i], surface.solid[i]), (TestSurfaces::grey(10), 64, 64));
+        assert!(!surface.is_retry(i) && !surface.is_skipped(i));
+    }
+    assert_eq!(surface.height_range(), Some((64, 64)));
+    assert!(store.is_journal_dirty(pos));
+    assert_ne!(store.journal_version(pos), Some(written));
+    assert_eq!(store.last_scan(pos), None);
+}
+
+#[test]
+fn a_saved_chunk_never_replaces_fresh_final_columns() {
+    let mut store = ChunkStore::new(16);
+    let pos = ChunkPos::new(0, 0, 0);
+    let (saved, probe) = saved_and_waiting();
+    store.submit(pos, &probe, 1, pos, &mut Vec::new());
+
+    assert!(store.fill_waiting(pos, &saved).is_some());
+
+    let surface = store.surface(pos).unwrap();
+    assert_eq!(surface.surface[0], TestSurfaces::grey(10));
+    assert_eq!(surface.surface[2], TestSurfaces::grey(100));
+    assert!(store.fill_waiting(pos, &saved).is_none());
+}
+
+#[test]
+fn a_saved_column_that_was_itself_waiting_does_not_replace_a_fresh_one() {
+    let mut store = ChunkStore::new(16);
+    let pos = ChunkPos::new(0, 0, 0);
+    let (_, probe) = saved_and_waiting();
+    let mut saved = TestSurfaces::stored_flat(64, 0);
+    saved.set_retry(0, true);
+    let mut fresh = probe;
+    fresh.write_column(0, ColumnSample::new(TestSurfaces::grey(40), 0, 48, 48, true, 0));
+    store.submit(pos, &fresh, 1, pos, &mut Vec::new());
+
+    assert!(store.fill_waiting(pos, &saved).is_some());
+
+    let surface = store.surface(pos).unwrap();
+    assert_eq!(surface.height[1], 64, "the column that was never written is filled");
+    assert_eq!((surface.surface[0], surface.height[0]), (TestSurfaces::grey(40), 48));
+    assert!(store.fill_waiting(ChunkPos::new(1, 0, 0), &saved).is_none());
 }

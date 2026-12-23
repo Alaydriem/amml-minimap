@@ -21,7 +21,7 @@ use minimap_store::services::{FolderTurns, StoreService};
 use minimap_store::structs::{JournalRecord, StoreCommand, StoreEvent, StoreSettings};
 
 use crate::errors::RuntimeError;
-use crate::services::{BakePool, ExportService, JournalOutbox, SessionFlush};
+use crate::services::{BakePool, ExportService, JournalOutbox, SessionFlush, SurfaceLedger};
 use crate::structs::{BakeResult, BakedChunk, JournalAck, ProbeRequest, RuntimeStats, ScanPlan, Shared, SubmitStatus};
 
 // everything that lives for one world visit: schedule, dirty marks, store, bake threads
@@ -33,7 +33,8 @@ pub struct WorldSession {
     tracker: DirtyTracker,
     outbox: JournalOutbox,
     biomes: BiomeResolver,
-    deferred: Vec<(ChunkPos, Box<ChunkSurface>)>,
+    // probes that met a locked store, each with whether a biome of it still waits
+    deferred: Vec<(ChunkPos, Box<ChunkSurface>, bool)>,
     results: Vec<BakeResult>,
     events: Vec<StoreEvent>,
     acks: Vec<JournalAck>,
@@ -41,7 +42,9 @@ pub struct WorldSession {
     jobs: Vec<BakeJob>,
     evicted: Vec<EvictedChunk>,
     requested_tiles: HashSet<RegionPos>,
-    requested_surfaces: HashSet<RegionPos>,
+    surfaces: SurfaceLedger,
+    // the regions the store answered for, each with the chunks it had a record of
+    answers: Vec<(RegionPos, [u64; 4])>,
     requested_biomes: HashSet<RegionPos>,
     rebake_regions: HashSet<RegionPos>,
     // the map layer id: the dimension, or a cave band's layer id
@@ -105,7 +108,8 @@ impl WorldSession {
             jobs: Vec::new(),
             evicted: Vec::new(),
             requested_tiles: HashSet::new(),
-            requested_surfaces: HashSet::new(),
+            surfaces: SurfaceLedger::new(Self::REQUESTED_CAPACITY),
+            answers: Vec::new(),
             requested_biomes: HashSet::new(),
             rebake_regions: HashSet::new(),
             dim,
@@ -206,7 +210,8 @@ impl WorldSession {
         self.scheduler.clear();
         self.tracker.clear();
         self.deferred.clear();
-        self.requested_surfaces.clear();
+        self.surfaces.clear();
+        self.answers.clear();
         self.requested_biomes.clear();
         self.rebake_regions.clear();
     }
@@ -282,7 +287,6 @@ impl WorldSession {
         }
         self.forward_tile_requests();
         self.forward_biome_requests();
-        self.prefetch_surfaces();
         self.scheduler.update_center(player_chunk, self.scan_radius, self.tick);
         if let Ok(chunks) = shared.chunks.try_read() {
             self.scheduler.take_due(self.tick, self.scan_limit * 4, &*chunks, &mut plan.candidates);
@@ -300,7 +304,12 @@ impl WorldSession {
             }
         }
         self.save_biome_keys();
+        self.flush_evicted();
         self.outbox.flush(&self.store);
+        // a region read before the save of an evicted chunk would answer without it
+        if self.outbox.is_empty() {
+            self.prefetch_surfaces();
+        }
         self.biomes.take_requests(&mut plan.biome_requests);
         plan.limit = self.scan_limit;
         plan.camera_height = self.camera_height;
@@ -315,18 +324,19 @@ impl WorldSession {
             SubmitStatus::Loaded => {
                 self.stats.chunks_submitted += 1;
                 let mut prepared = probe.surface;
-                self.biomes.fill(&probe.biome_ids, &mut prepared, &mut Shared::lock(&self.shared.biome_keys));
+                let biome_waits =
+                    self.biomes.fill(&probe.biome_ids, &mut prepared, &mut Shared::lock(&self.shared.biome_keys));
                 if let Some(floor) = self.cave_floor {
                     self.rock.prepare_chunk(&mut prepared, floor);
                 }
                 let surface = &prepared;
                 self.forget_hover_region(pos);
-                let needs_retry = surface.any_skipped() || surface.any_retry();
+                let needs_retry = biome_waits || surface.any_skipped() || surface.any_retry();
                 let shared = Arc::clone(&self.shared);
                 if let Ok(mut chunks) = shared.chunks.try_write() {
-                    self.apply_submit(&mut chunks, pos, surface);
+                    self.apply_submit(&mut chunks, pos, surface, biome_waits);
                 } else if self.deferred.len() < Self::DEFERRED_CAPACITY {
-                    self.deferred.push((pos, Box::new(*surface)));
+                    self.deferred.push((pos, Box::new(*surface), biome_waits));
                 } else {
                     self.scheduler.report(pos, ScanOutcome::NotProbed, self.tick);
                     return;
@@ -394,21 +404,27 @@ impl WorldSession {
     }
 
     fn apply_pending(&mut self, chunks: &mut ChunkStore) {
-        for (pos, surface) in std::mem::take(&mut self.deferred) {
-            self.apply_submit(chunks, pos, &surface);
+        for (pos, surface, biome_waits) in std::mem::take(&mut self.deferred) {
+            self.apply_submit(chunks, pos, &surface, biome_waits);
         }
         let restores = std::mem::take(&mut self.restores);
         for (pos, surface, baked) in &restores {
             let region = pos.region();
-            let restored = chunks.restore(*pos, surface, self.player_chunk, &mut self.evicted);
-            if restored && (!*baked || self.rebake_regions.contains(&region)) {
-                chunks.mark_full(*pos);
-                self.tracker.requeue(region);
+            if chunks.restore(*pos, surface, self.player_chunk, &mut self.evicted) {
+                if !*baked || self.rebake_regions.contains(&region) {
+                    chunks.mark_full(*pos);
+                    self.tracker.requeue(region);
+                }
+            } else if let Some(result) = chunks.fill_waiting(*pos, surface) {
+                self.tracker.on_chunk_submit(chunks, *pos, &result);
             }
         }
         // a region's surfaces arrive in one answer, so once they are restored its rebake mark is spent
         for (pos, _, _) in &restores {
             self.rebake_regions.remove(&pos.region());
+        }
+        for (region, records) in std::mem::take(&mut self.answers) {
+            self.surfaces.answered(region, records, self.tick);
         }
         for result in std::mem::take(&mut self.results) {
             self.apply_result(chunks, result);
@@ -422,8 +438,19 @@ impl WorldSession {
         self.flush_evicted();
     }
 
-    fn apply_submit(&mut self, chunks: &mut ChunkStore, pos: ChunkPos, surface: &ChunkSurface) {
+    fn apply_submit(&mut self, chunks: &mut ChunkStore, pos: ChunkPos, surface: &ChunkSurface, biome_waits: bool) {
+        // a waiting probe of a chunk that is not held would go over its saved record, which may still arrive
+        let waits = surface.any_retry() || surface.any_skipped();
+        if waits && !chunks.contains(pos) && self.surfaces.hold(pos, self.tick) {
+            return;
+        }
         let result = chunks.submit(pos, surface, self.tick, self.player_chunk, &mut self.evicted);
+        if chunks.contains(pos) {
+            self.surfaces.saved(pos, self.tick);
+        }
+        if biome_waits {
+            chunks.forget_scan(pos);
+        }
         self.tracker.on_chunk_submit(chunks, pos, &result);
     }
 
@@ -490,7 +517,7 @@ impl WorldSession {
                     }
                     if settings_hash != self.shared.settings_hash && self.near_player(region) {
                         self.rebake_regions.insert(region);
-                        self.requested_surfaces.remove(&region);
+                        self.surfaces.forget(region, self.tick);
                     }
                 }
                 StoreEvent::TileMissing(region) => {
@@ -499,7 +526,17 @@ impl WorldSession {
                         Shared::lock(&self.shared.known_empty).insert(region);
                     }
                 }
-                StoreEvent::SurfacesLoaded { chunks, .. } => self.restores.extend(chunks),
+                StoreEvent::SurfacesLoaded { region, chunks } => {
+                    let mut records = [0u64; 4];
+                    for (pos, surface, _) in &chunks {
+                        if surface.has_base_data() {
+                            let (word, bit) = SurfaceLedger::bit(*pos);
+                            records[word] |= bit;
+                        }
+                    }
+                    self.answers.push((region, records));
+                    self.restores.extend(chunks);
+                }
                 StoreEvent::Failed(message) => curia::warn!("store command failed", { error: message }),
                 // waypoints go through the game side's store, never the session's
                 StoreEvent::WaypointsLoaded { .. } => {}
@@ -561,17 +598,14 @@ impl WorldSession {
         let reach = self.scan_radius + 1;
         let first = self.player_chunk.offset(-reach, -reach).region();
         let last = self.player_chunk.offset(reach, reach).region();
-        if self.requested_surfaces.len() > Self::REQUESTED_CAPACITY {
-            self.requested_surfaces.clear();
-        }
         for rz in first.z..=last.z {
             for rx in first.x..=last.x {
                 let region = RegionPos::new(rx, rz, self.dim);
-                if self.requested_surfaces.contains(&region) {
+                if !self.surfaces.wants(region, self.tick) {
                     continue;
                 }
                 if self.store.try_send(StoreCommand::LoadSurfaces(region)).is_ok() {
-                    self.requested_surfaces.insert(region);
+                    self.surfaces.sent(region, self.tick);
                 }
             }
         }

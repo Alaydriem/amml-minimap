@@ -31,9 +31,21 @@ impl ColumnColors {
             Self::block_color(sample.shown, sample.shown_color, vanilla, names, sink)
         };
         let water = Self::water_word(sample, vanilla, names, sink);
+        // the floor under this water has not arrived: the water colour stands in for it
+        let surface =
+            if water != 0 && Self::is_placeholder(sample.shown, names) { Self::opaque_water(water) } else { surface };
         let column =
             ColumnSample::new(surface.packed(), water, sample.height, sample.solid, sample.retry(), sample.biome);
         (column, source)
+    }
+
+    fn is_placeholder(id: BlockTypeId, names: &mut BlockNames) -> bool {
+        names.get(id).is_some_and(|name| name.kind == BlockKind::Placeholder)
+    }
+
+    fn opaque_water(water: u32) -> Rgba {
+        let colour = Rgba::from_packed(water);
+        Rgba::new(colour.r, colour.g, colour.b, 255)
     }
 
     fn block_color<S: MapSink>(

@@ -124,6 +124,15 @@ impl ChunkStore {
         true
     }
 
+    // a surface read back from disk fills the columns of a held chunk that still wait for their data; None when it
+    // filled none
+    pub fn fill_waiting(&mut self, pos: ChunkPos, saved: &ChunkSurface) -> Option<SubmitResult> {
+        let &i = self.index.get(&pos)?;
+        let merge = self.slots[i].surface.fill_waiting(saved)?;
+        Self::apply(&mut self.slots[i], &merge, None);
+        Some(Self::result(&merge))
+    }
+
     // None when the chunk is not stored or has no base data; the caller then probes the whole chunk
     pub fn submit_column(
         &mut self,
@@ -136,6 +145,13 @@ impl ChunkStore {
         let merge = self.slots[i].surface.merge_column(index, column, biome)?;
         Self::apply(&mut self.slots[i], &merge, None);
         Some(Self::result(&merge))
+    }
+
+    // the next scan of the chunk is not held back by the rescan interval
+    pub fn forget_scan(&mut self, pos: ChunkPos) {
+        if let Some(slot) = self.slot_mut(pos) {
+            slot.last_scan = None;
+        }
     }
 
     pub fn mark_full(&mut self, pos: ChunkPos) -> bool {
