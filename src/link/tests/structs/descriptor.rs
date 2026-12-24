@@ -72,7 +72,7 @@ fn other_value(field: &SettingField) -> hcl::Value {
             let value = if field.default.as_f64() == Some(*min) { *max } else { *min };
             hcl::Value::from(value)
         }
-        FieldKind::Enum { options } => match options.iter().find(|option| option.value != field.default) {
+        FieldKind::Enum { options, .. } => match options.iter().find(|option| option.value != field.default) {
             Some(option) => option.value.clone(),
             None => panic!("{} has one option", field.path),
         },
@@ -81,6 +81,9 @@ fn other_value(field: &SettingField) -> hcl::Value {
             _ => hcl::Value::from(0x0102_0304u32),
         },
         FieldKind::Chord => hcl::Value::from("Ctrl+Shift+F9"),
+        FieldKind::Text { .. } | FieldKind::Image | FieldKind::List { .. } => {
+            panic!("{} has a kind this test has no other value for", field.path)
+        }
     }
 }
 
