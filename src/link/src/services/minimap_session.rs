@@ -9,7 +9,9 @@ use minimap_runtime::structs::{RuntimePaths, ScanPlan, TickInput};
 use minimap_ui::runtime::MinimapLocale;
 
 use crate::errors::SessionError;
-use crate::services::{BindMatcher, EventRouter, KeyFeed, LeaseController, SettingsBridge, SystemClipboard};
+use crate::services::{
+    BindMatcher, DeckControls, EventRouter, KeyFeed, LeaseController, LinkPort, SettingsBridge, SystemClipboard,
+};
 use crate::structs::{LeaseEffect, RoutedEvent};
 use crate::traits::{ClipboardSink, ManagerPort};
 
@@ -28,7 +30,7 @@ pub struct MinimapSession<P: ManagerPort, C: ClipboardSink> {
     writes: Vec<SettingWrite>,
 }
 
-impl MinimapSession<ManagerLink, SystemClipboard> {
+impl MinimapSession<LinkPort, SystemClipboard> {
     // starts the runtime on a link that is connected: reads the config the manager checked and the texture budget it
     // granted, then puts the runtime in `slot`, where the frame handler of the link finds it. `keys` is the key feed
     // the frame handler of the link drains
@@ -38,13 +40,14 @@ impl MinimapSession<ManagerLink, SystemClipboard> {
         keys: Arc<KeyFeed>,
         paths: RuntimePaths,
     ) -> Result<Self, SessionError> {
-        let config = ManagerPort::config(&link)?;
+        let port = LinkPort::new(link);
+        let config = port.config()?;
         keys.set_keys(&config.keys);
-        let grant = link.texture_budget_grant();
+        let grant = port.texture_budget_grant();
         let runtime = Arc::new(Runtime::new(config, paths, grant)?);
         let _ = slot.set(Arc::clone(&runtime));
         curia::info!("@alaydriem/minimap registered", { texture_mb: grant.bytes / (1024 * 1024), textures: grant.count });
-        Ok(Self::with_port(link, runtime, SystemClipboard, keys))
+        Ok(Self::with_port(port, runtime, SystemClipboard, keys))
     }
 }
 
@@ -102,6 +105,7 @@ impl<P: ManagerPort, C: ClipboardSink> MinimapSession<P, C> {
             self.apply(effect);
         }
         self.flush_writes();
+        self.port.sync_controls(&DeckControls::states(self.runtime.control_flags(), input));
         if let Some(text) = self.runtime.take_clipboard()
             && let Err(error) = self.clipboard.write(&text)
         {
@@ -120,6 +124,7 @@ impl<P: ManagerPort, C: ClipboardSink> MinimapSession<P, C> {
     fn route(&mut self, event: ModEvent, input: &TickInput) {
         match EventRouter::route(event) {
             RoutedEvent::Keybind(action, phase) => self.keybind(action, phase, input),
+            RoutedEvent::Control { control, step } => self.control(control, step, input),
             RoutedEvent::SettingsChanged => {
                 // an in-play change from earlier in this drain is saved first, so the document read back has it
                 self.flush_writes();
@@ -146,6 +151,16 @@ impl<P: ManagerPort, C: ClipboardSink> MinimapSession<P, C> {
     fn keybind(&self, action: KeybindAction, phase: KeyPhase, input: &TickInput) {
         if input.player.present {
             self.runtime.keybind(KeybindInput { action, phase, mouse_grabbed: input.mouse_grabbed });
+        }
+    }
+
+    // a deck press is the press of the control's keybind; a press on its way to a control that is no longer
+    // available does nothing
+    fn control(&self, control: u16, step: i8, input: &TickInput) {
+        let action = self.port.control_action(control).and_then(|index| KeybindAction::ALL.get(index).copied());
+        let Some(action) = action else { return };
+        if step == 0 && DeckControls::state(action, self.runtime.control_flags(), input).available {
+            self.keybind(action, KeyPhase::Pressed, input);
         }
     }
 

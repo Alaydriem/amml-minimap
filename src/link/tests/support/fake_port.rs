@@ -3,6 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use amm_client::control::ControlState;
 use amm_core::errors::LinkError;
 use amm_core::structs::descriptor::Capability;
 use amm_core::structs::event::ModEvent;
@@ -111,5 +112,12 @@ impl ManagerPort for FakePort {
 
     fn panel_open(&self) -> bool {
         *self.panel_open.borrow()
+    }
+
+    // the deck controls are tested on a real link
+    fn sync_controls(&mut self, _states: &[ControlState]) {}
+
+    fn control_action(&self, _control: u16) -> Option<usize> {
+        None
     }
 }

@@ -1,3 +1,4 @@
+pub mod deck_controls;
 pub mod event_router;
 pub mod key_feed;
 pub mod lease_controller;

@@ -2,6 +2,7 @@ use alaydriem_minimap::services::MapSession;
 use alaydriem_minimap::traits::MapSink;
 use minimap_core::config::{Config, ConfigClamp};
 use minimap_core::structs::view::PlayerSnapshot;
+use minimap_link::traits::ManagerPort;
 use minimap_runtime::services::CaptureReplay;
 use minimap_runtime::structs::{ScanPlan, TickInput};
 use minimap_store::structs::WorldIdentity;

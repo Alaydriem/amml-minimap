@@ -1,17 +1,18 @@
 use amm_client::test_support::FakeTable;
 use amm_core::structs::event::ModEvent;
+use minimap_link::services::LinkPort;
 use minimap_link::traits::ManagerPort;
 
 #[test]
 fn drain_events_takes_more_than_one_batch() {
-    let mut connection = FakeTable::link_without_frame();
-    let link = &mut connection.link;
+    let connection = FakeTable::link_without_frame();
+    let mut port = LinkPort::new(connection.link);
     for _ in 0..150 {
         FakeTable::push_event(ModEvent::WorldReloadApply);
     }
     let mut events = Vec::new();
 
-    link.drain_events(&mut events);
+    port.drain_events(&mut events);
 
     assert_eq!(events.len(), 150);
 }
@@ -19,10 +20,10 @@ fn drain_events_takes_more_than_one_batch() {
 #[test]
 fn config_reads_the_manager_document_and_clamps_it() {
     let connection = FakeTable::link_without_frame();
-    let link = &connection.link;
+    let port = LinkPort::new(connection.link);
     FakeTable::set_config("mini_map {\n  radius_chunks = 60\n  size_ratio = 0.3\n}\n");
 
-    let config = match ManagerPort::config(link) {
+    let config = match port.config() {
         Ok(config) => config,
         Err(error) => panic!("config not read: {error}"),
     };
@@ -34,12 +35,12 @@ fn config_reads_the_manager_document_and_clamps_it() {
 #[test]
 fn texture_budget_reads_the_manager_grant() {
     let connection = FakeTable::link_without_frame();
-    let link = &connection.link;
+    let port = LinkPort::new(connection.link);
     FakeTable::with(|state| {
         state.texture_grant = amm_core::structs::manager::TextureGrant { bytes: 300 * 1024 * 1024, count: 1500 };
     });
 
-    let grant = link.texture_budget_grant();
+    let grant = port.texture_budget_grant();
 
     assert_eq!(grant, minimap_core::structs::draw::TextureGrant { bytes: 300 * 1024 * 1024, count: 1500 });
 }

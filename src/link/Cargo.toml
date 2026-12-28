@@ -27,6 +27,7 @@ clipboard-win.workspace = true
 amm-client = { workspace = true, features = ["test-support"] }
 minimap-store.workspace = true
 amml-ui.workspace = true
+minimap-ui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
 [[test]]

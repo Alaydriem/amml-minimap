@@ -5,7 +5,7 @@ use amm_client::link::ManagerLink;
 use minimap_core::structs::chunk::{ChunkProbe, ColumnSample};
 use minimap_core::structs::pos::ChunkPos;
 use minimap_link::errors::SessionError;
-use minimap_link::services::{KeyFeed, MinimapSession, SystemClipboard};
+use minimap_link::services::{KeyFeed, LinkPort, MinimapSession, SystemClipboard};
 use minimap_runtime::errors::RuntimeError;
 use minimap_runtime::services::Runtime;
 use minimap_runtime::structs::{ProbeRequest, RuntimePaths, ScanPlan, SubmitStatus, TickInput};
@@ -15,7 +15,7 @@ use crate::traits::MapSink;
 
 // minimap registered with the mod manager, and its running runtime
 pub struct MapSession {
-    session: MinimapSession<ManagerLink, SystemClipboard>,
+    session: MinimapSession<LinkPort, SystemClipboard>,
     runtime: Arc<Runtime>,
 }
 
@@ -33,7 +33,7 @@ impl MapSession {
         Ok(Self::new(MinimapSession::open(link, slot, keys, paths)?))
     }
 
-    pub fn new(session: MinimapSession<ManagerLink, SystemClipboard>) -> Self {
+    pub fn new(session: MinimapSession<LinkPort, SystemClipboard>) -> Self {
         let runtime = Arc::clone(session.runtime());
         Self { session, runtime }
     }
@@ -42,7 +42,7 @@ impl MapSession {
         &self.runtime
     }
 
-    pub fn session_mut(&mut self) -> &mut MinimapSession<ManagerLink, SystemClipboard> {
+    pub fn session_mut(&mut self) -> &mut MinimapSession<LinkPort, SystemClipboard> {
         &mut self.session
     }
 

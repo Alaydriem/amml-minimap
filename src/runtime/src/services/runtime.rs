@@ -16,7 +16,7 @@ use minimap_core::structs::draw::{MapLayer, TextureGrant};
 use minimap_core::structs::input::{KeyResult, KeybindInput};
 use minimap_core::structs::pos::ChunkPos;
 use minimap_core::structs::settings::SettingWrite;
-use minimap_core::structs::view::{ViewFlags, ViewState};
+use minimap_core::structs::view::{ControlFlags, ViewFlags, ViewState};
 use minimap_core::structs::waypoint::Waypoint;
 use minimap_store::services::FolderTurns;
 use minimap_store::structs::WorldIdentity;
@@ -230,6 +230,11 @@ impl Runtime {
     pub fn view_flags(&self) -> ViewFlags {
         let view = Shared::lock(&self.shared.view);
         ViewFlags { world_map_open: view.world_map_open, show_minimap: view.show_minimap }
+    }
+
+    // game thread
+    pub fn control_flags(&self) -> ControlFlags {
+        Shared::lock(&self.game).control_flags(self.active.load(Ordering::SeqCst))
     }
 
     // the manager took the world map's lease away, or refused it

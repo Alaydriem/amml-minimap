@@ -5,6 +5,8 @@ use minimap_core::structs::input::{KeyPhase, KeybindAction};
 pub enum RoutedEvent {
     Keybind(KeybindAction, KeyPhase),
     SettingsChanged,
+    // a button deck press; `step` is not 0 only for a stepper
+    Control { control: u16, step: i8 },
     // the person picked another language in the manager
     LocaleChanged,
     WorldReloadApply,

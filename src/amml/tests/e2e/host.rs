@@ -13,7 +13,7 @@ use amml_api::amml_abi::{AmmlDirKind, KeyInput, ProviderGone, ProviderReady};
 use amml_api::testing::FakeGame;
 use amml_api::{Area, HookOrder, Listener};
 use minimap_core::structs::view::PlayerSnapshot;
-use minimap_link::services::{KeyFeed, MinimapFrameHandler, MinimapSession, SystemClipboard};
+use minimap_link::services::{KeyFeed, LinkPort, MinimapFrameHandler, MinimapSession, SystemClipboard};
 use minimap_link::structs::Descriptor;
 use minimap_runtime::structs::{RuntimePaths, ScanPlan, TickInput};
 use tempfile::TempDir;
@@ -22,7 +22,7 @@ use tempfile::TempDir;
 // it the way enable() and the first tick do; the host is process-global, so each test runs alone in its process
 // (nextest)
 pub struct Host {
-    pub session: Option<MinimapSession<ManagerLink, SystemClipboard>>,
+    pub session: Option<MinimapSession<LinkPort, SystemClipboard>>,
     pub now_ms: u64,
     // the mod's `KeyInput` listener on the fake loader, as `MinimapListeners` adds it
     _keys: Listener,
@@ -86,7 +86,7 @@ impl Host {
         self.dir.path().join("mods").join("minimap").join("config.hcl")
     }
 
-    pub fn session(&mut self) -> &mut MinimapSession<ManagerLink, SystemClipboard> {
+    pub fn session(&mut self) -> &mut MinimapSession<LinkPort, SystemClipboard> {
         self.session.as_mut().unwrap()
     }
 
