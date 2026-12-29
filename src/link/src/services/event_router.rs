@@ -13,6 +13,7 @@ impl EventRouter {
                 Some(action) => RoutedEvent::Keybind(action, Self::phase(phase)),
                 None => RoutedEvent::Ignored,
             },
+            ModEvent::Control { control, step } => RoutedEvent::Control { control, step },
             ModEvent::SettingsChanged { .. } => RoutedEvent::SettingsChanged,
             ModEvent::LocaleChanged => RoutedEvent::LocaleChanged,
             ModEvent::WorldReloadApply => RoutedEvent::WorldReloadApply,

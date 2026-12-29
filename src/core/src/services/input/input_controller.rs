@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::services::draw::MapRotation;
-use crate::structs::input::{KeyPhase, KeyResult, KeybindAction, KeybindInput};
+use crate::structs::input::{KeyGate, KeyPhase, KeyResult, KeybindAction, KeybindInput};
 use crate::structs::view::ViewState;
 
 // keybind and pointer decisions: world map toggle, minimap toggle and zoom, world map wheel zoom and drag
@@ -25,37 +25,45 @@ impl InputController {
         }
     }
 
-    // on the closed map a keybind acts only while the game holds the mouse, so typing in chat is left alone;
-    // zoom acts on the key's repeats too, every other action on the press only
-    pub fn on_keybind(&self, view: &mut ViewState, input: KeybindInput) -> KeyResult {
+    // a keybind acts when `gate` says so; zoom acts on the key's repeats too, every other action on the press only.
+    // `typing`: a world map text field has the keyboard
+    pub fn on_keybind(&self, view: &mut ViewState, input: KeybindInput, typing: bool) -> KeyResult {
         let mut result = KeyResult::default();
         let acts = match input.phase {
             KeyPhase::Pressed => true,
             KeyPhase::Repeat => matches!(input.action, KeybindAction::ZoomIn | KeybindAction::ZoomOut),
             KeyPhase::Released => false,
         };
-        if !acts || (!view.world_map_open && !input.mouse_grabbed) {
+        if !acts || !self.gate(view, typing).would_act(input.action, input.mouse_grabbed) {
             return result;
         }
         match input.action {
             KeybindAction::ToggleWorldMap if view.world_map_open => Self::close_world_map(view),
             KeybindAction::ToggleWorldMap => Self::open_world_map(view),
             KeybindAction::ToggleMinimap => view.show_minimap = !view.show_minimap,
-            KeybindAction::ZoomIn | KeybindAction::ZoomOut if !view.world_map_open => {
-                let step = if input.action == KeybindAction::ZoomIn { -1 } else { 1 };
-                let radius = (view.minimap_radius + step).clamp(self.min_radius, self.max_radius);
-                result.radius_changed = radius != view.minimap_radius;
-                view.minimap_radius = radius;
+            KeybindAction::ZoomIn | KeybindAction::ZoomOut => {
+                view.minimap_radius = self.zoomed(view.minimap_radius, input.action == KeybindAction::ZoomIn);
+                result.radius_changed = true;
             }
-            KeybindAction::AddWaypoint => result.add_waypoint = self.waypoints_enabled && !view.world_map_open,
+            KeybindAction::AddWaypoint => result.add_waypoint = true,
             KeybindAction::ToggleCave => result.toggle_cave = true,
             KeybindAction::ToggleCoordinates => {
                 view.show_coordinates = !view.show_coordinates;
                 result.coordinates_changed = true;
             }
-            KeybindAction::ZoomIn | KeybindAction::ZoomOut => {}
         }
         result
+    }
+
+    pub fn gate(&self, view: &ViewState, typing: bool) -> KeyGate {
+        let radius = view.minimap_radius;
+        KeyGate {
+            world_map_open: view.world_map_open,
+            typing,
+            can_zoom_in: self.zoomed(radius, true) != radius,
+            can_zoom_out: self.zoomed(radius, false) != radius,
+            waypoints: self.waypoints_enabled,
+        }
     }
 
     pub fn close_world_map(view: &mut ViewState) {
@@ -68,6 +76,12 @@ impl InputController {
         view.offset_x = 0.0;
         view.offset_z = 0.0;
         view.anchor = None;
+    }
+
+    // the corner map radius one zoom step from `radius`, within the configured limits
+    fn zoomed(&self, radius: i32, closer: bool) -> i32 {
+        let step = if closer { -1 } else { 1 };
+        (radius + step).clamp(self.min_radius, self.max_radius)
     }
 
     // `lines` wheel notches over the open map, away from the player positive

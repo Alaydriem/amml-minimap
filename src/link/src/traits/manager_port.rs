@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use amm_client::control::ControlState;
 use amm_core::errors::LinkError;
 use amm_core::structs::descriptor::Capability;
 use amm_core::structs::event::ModEvent;
@@ -8,7 +9,7 @@ use amml_i18n::localize::Localizer;
 use minimap_core::config::Config;
 use minimap_core::structs::draw::TextureGrant;
 
-// the part of the manager link that minimap's game-thread services call; ManagerLink in the mod, a fake in tests
+// the part of the manager link that minimap's game-thread services call; LinkPort in the mod, a fake in tests
 pub trait ManagerPort {
     // every event queued for the mod, in order, appended to `out`
     fn drain_events(&mut self, out: &mut Vec<ModEvent>);
@@ -38,4 +39,10 @@ pub trait ManagerPort {
 
     // whether the manager's own panel is open
     fn panel_open(&self) -> bool;
+
+    // one state per control of `DeckControls::SPECS`; only the changed ones reach the manager
+    fn sync_controls(&mut self, states: &[ControlState]);
+
+    // the index in `DeckControls::SPECS` of the control a press names
+    fn control_action(&self, control: u16) -> Option<usize>;
 }

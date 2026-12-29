@@ -9,6 +9,7 @@ use minimap_core::structs::chunk::{ChunkProbe, ColumnSample};
 use minimap_core::structs::input::{KeyResult, KeybindInput};
 use minimap_core::structs::pos::ChunkPos;
 use minimap_core::structs::settings::{SettingValue, SettingWrite};
+use minimap_core::structs::view::ControlFlags;
 use minimap_store::services::{CachePaths, FolderTurns, StoreService};
 use minimap_store::structs::{StoreCommand, StoreEvent, StoreSettings, WorldIdentity};
 
@@ -76,6 +77,19 @@ impl GameSide {
 
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    // `active` is the runtime's: the manager has the mod enabled
+    pub fn control_flags(&self, active: bool) -> ControlFlags {
+        let view = *Shared::lock(&self.shared.view);
+        ControlFlags {
+            world_map_open: view.world_map_open,
+            show_minimap: view.show_minimap,
+            show_coordinates: view.show_coordinates,
+            cave: self.layers.is_cave(),
+            active,
+            gate: self.input.gate(&view, self.typing()),
+        }
     }
 
     pub fn waypoints_loaded(&self) -> bool {
@@ -228,16 +242,11 @@ impl GameSide {
     }
 
     pub fn keybind(&mut self, input: KeybindInput) -> KeyResult {
-        // a world map text field has the keyboard: the key is a typed letter, not a keybind
-        if self.shared.typing.load(std::sync::atomic::Ordering::Relaxed)
-            && Shared::lock(&self.shared.view).world_map_open
-        {
-            return KeyResult::default();
-        }
+        let typing = self.typing();
         let (result, radius, coordinates, closed) = {
             let mut view = Shared::lock(&self.shared.view);
             let was_open = view.world_map_open;
-            let result = self.input.on_keybind(&mut view, input);
+            let result = self.input.on_keybind(&mut view, input, typing);
             (result, view.minimap_radius, view.show_coordinates, was_open && !view.world_map_open)
         };
         if result.coordinates_changed {
@@ -265,6 +274,11 @@ impl GameSide {
             Shared::lock(&self.shared.ui).close();
         }
         result
+    }
+
+    // a world map text field had the keyboard in the last pass
+    fn typing(&self) -> bool {
+        self.shared.typing.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn stats(&self) -> RuntimeStats {
