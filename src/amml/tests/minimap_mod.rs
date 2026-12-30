@@ -1,12 +1,12 @@
 use alaydriem_minimap::MinimapMod;
 use amm_client::link::LinkUses;
 use amm_client::test_support::FakeTable;
-use amml_api::amml_abi::{AmmlDirKind, ClientTick, WorldLeft};
+use amml_api::amml_abi::{AmmlDirKind, ClientTick, PlayerListUpdate, ProviderGone, ProviderReady, WorldLeft};
 use amml_api::testing::{FakeClient, FakeGame};
-use amml_api::{AmmlMod, BlockPos, BlockTypeId};
+use amml_api::{AmmlMod, BlockPos, BlockTypeId, PlayerFaces};
 use tempfile::TempDir;
 
-use crate::support::{FakeTerrain, MinimapRig};
+use crate::support::{FakeFaces, FakeTerrain, MinimapRig};
 
 const MANIFEST: &str = include_str!("../amml.hcl");
 
@@ -18,7 +18,10 @@ struct ModRig {
 
 impl ModRig {
     fn new(manager: bool) -> Self {
-        let game = MinimapRig::game();
+        Self::on(MinimapRig::game(), manager)
+    }
+
+    fn on(game: FakeGame, manager: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         game.set_dir(AmmlDirKind::DATA, &dir.path().display().to_string());
         game.set_client(MinimapRig::player(0, FakeTerrain::world(&[(0, 0)])));
@@ -39,10 +42,60 @@ impl ModRig {
     }
 }
 
+// a build or loader without the player reads must still start the minimap, so only that feature is optional
 #[test]
-fn link_uses_are_complete_and_every_row_is_required() {
+fn link_uses_are_complete_and_only_the_players_feature_is_optional() {
     assert_eq!(LinkUses::check(&MinimapMod::USES), Ok(()));
-    assert!(MinimapMod::USES.rows().iter().all(|row| row.required != 0));
+    let hcl = MinimapMod::USES.to_hcl();
+    let (required, players) = hcl.split_once("feature \"players\"").unwrap();
+    assert!(!required.contains("required = false"));
+    assert_eq!(players.matches("required = false").count(), 4);
+    assert!(!players.contains("required = true"));
+}
+
+#[test]
+fn the_minimap_starts_on_a_loader_without_the_player_areas() {
+    let rig = ModRig::on(MinimapRig::game_without_players(), true);
+
+    rig.tick();
+    rig.tick();
+
+    assert!(rig.logged("info minimap world entered dimension=0"));
+    let lines: Vec<String> = rig.game.logs().into_iter().filter(|line| line.contains("minimap players")).collect();
+    assert_eq!(lines, ["info minimap players ready reads=0 faces=0"]);
+    rig.game.disable::<MinimapMod>();
+}
+
+#[test]
+fn a_refused_player_list_listen_turns_off_only_the_players() {
+    let game = MinimapRig::game();
+    game.refuse_listen::<PlayerListUpdate>();
+    let rig = ModRig::on(game, true);
+
+    rig.tick();
+
+    assert!(rig.logged("info minimap world entered dimension=0"));
+    assert!(rig.logged("info minimap players ready reads=0 faces=0"));
+    rig.game.disable::<MinimapMod>();
+}
+
+#[test]
+fn a_face_provider_that_starts_and_goes_is_followed() {
+    let rig = ModRig::new(true);
+    rig.tick();
+    assert!(rig.logged("info minimap players ready reads=1 faces=0"));
+
+    FakeFaces::provide(&rig.game);
+    let name = amml_api::amml_abi::AmmlStr::from_str(PlayerFaces::NAME);
+    rig.game.raise(&mut ProviderReady { header: FakeGame::header::<ProviderReady>(), name, major: 1, minor: 0 });
+    rig.tick();
+    assert!(rig.logged("info minimap players ready reads=1 faces=1"));
+
+    rig.game.raise(&mut ProviderGone { header: FakeGame::header::<ProviderGone>(), name, major: 1 });
+    rig.tick();
+    let lines = rig.game.logs();
+    assert_eq!(lines.iter().filter(|line| *line == "info minimap players ready reads=1 faces=0").count(), 2);
+    rig.game.disable::<MinimapMod>();
 }
 
 #[test]
@@ -152,4 +205,16 @@ fn a_refused_required_listen_fails_enable() {
 
     assert!(game.enable::<MinimapMod>().is_err());
     assert!(game.logs().iter().any(|line| line.starts_with("error minimap off")), "{:?}", game.logs());
+}
+
+#[test]
+fn a_face_provider_that_was_there_before_the_enable_is_taken() {
+    let game = MinimapRig::game();
+    FakeFaces::provide(&game);
+    let rig = ModRig::on(game, true);
+
+    rig.tick();
+
+    assert!(rig.logged("info minimap players ready reads=1 faces=1"));
+    rig.game.disable::<MinimapMod>();
 }

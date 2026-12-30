@@ -14,6 +14,7 @@ use minimap_core::structs::bake::BakeSettings;
 use minimap_core::structs::chunk::{ChunkProbe, ColumnSample};
 use minimap_core::structs::draw::{MapLayer, TextureGrant};
 use minimap_core::structs::input::{KeyResult, KeybindInput};
+use minimap_core::structs::player::{FaceAnswer, PlayerMark, PlayersSource, PlayersState, RosterChange, ShowPlayers};
 use minimap_core::structs::pos::ChunkPos;
 use minimap_core::structs::settings::SettingWrite;
 use minimap_core::structs::view::{ControlFlags, ViewFlags, ViewState};
@@ -71,6 +72,7 @@ impl Runtime {
                 show_coordinates: config.mini_map.show_coordinates || config.world_map.show_coordinates,
                 show_chunk_grid: config.world_map.show_chunk_grid,
                 show_slime_chunks: config.world_map.show_slime_chunks,
+                show_players: ShowPlayers::from_setting(config.players.show),
                 ..ViewState::new(config.mini_map.radius_chunks)
             },
             WaypointStore::new(config.waypoints.max_per_world.max(1) as usize, Self::seed()),
@@ -136,13 +138,27 @@ impl Runtime {
 
     // a config the manager changed: live settings now, world settings at the next world, the rest at restart
     pub fn apply_settings(&self, config: Config) {
-        let live = Shared::lock(&self.game).apply_settings(config);
+        let (before, live) = {
+            let mut game = Shared::lock(&self.game);
+            let old = game.config();
+            let before = (old.world_map.show_chunk_grid, old.world_map.show_slime_chunks, old.players.show);
+            (before, game.apply_settings(config))
+        };
         Shared::lock(&self.render).apply_live(&live);
         let mut view = Shared::lock(&self.shared.view);
         view.minimap_radius = live.mini_map.radius_chunks;
         view.show_coordinates = live.mini_map.show_coordinates || live.world_map.show_coordinates;
-        view.show_chunk_grid = live.world_map.show_chunk_grid;
-        view.show_slime_chunks = live.world_map.show_slime_chunks;
+        // the view can hold a click that no tick has saved yet, so only a setting that changed is written
+        let (grid, slime, players) = before;
+        if live.world_map.show_chunk_grid != grid {
+            view.show_chunk_grid = live.world_map.show_chunk_grid;
+        }
+        if live.world_map.show_slime_chunks != slime {
+            view.show_slime_chunks = live.world_map.show_slime_chunks;
+        }
+        if live.players.show != players {
+            view.show_players = ShowPlayers::from_setting(live.players.show);
+        }
     }
 
     // the in-play changes to save as manager settings since the last call
@@ -168,6 +184,8 @@ impl Runtime {
         }
         if !self.active.load(Ordering::SeqCst) {
             plan.candidates.clear();
+            plan.read_players = false;
+            plan.face_requests.clear();
             plan.cursor = if self.release_cursor.swap(false, Ordering::SeqCst) {
                 CursorAction::Release
             } else {
@@ -235,6 +253,41 @@ impl Runtime {
     // game thread
     pub fn control_flags(&self) -> ControlFlags {
         Shared::lock(&self.game).control_flags(self.active.load(Ordering::SeqCst))
+    }
+
+    // what the game and the face provider offer; without both the players keybind does nothing
+    pub fn players_source(&self, source: PlayersSource) -> PlayersState {
+        let state = {
+            let mut players = Shared::lock(&self.shared.players);
+            players.set_source(source);
+            players.state()
+        };
+        self.store_players_ready(state);
+        state
+    }
+
+    fn store_players_ready(&self, state: PlayersState) {
+        self.shared.players_ready.store(state == PlayersState::Ready, Ordering::Relaxed);
+    }
+
+    // where the other players are, after a read that succeeded
+    pub fn player_marks(&self, marks: &[PlayerMark]) {
+        Shared::lock(&self.shared.players).set_marks(marks, Instant::now());
+    }
+
+    // a change to the players who are online
+    pub fn roster(&self, change: RosterChange) {
+        Shared::lock(&self.game).roster(change);
+    }
+
+    // the provider's answer to a face request of the scan plan
+    pub fn face(&self, actor: i64, answer: FaceAnswer<'_>) {
+        let state = {
+            let mut players = Shared::lock(&self.shared.players);
+            players.answer(actor, answer, Instant::now());
+            players.state()
+        };
+        self.store_players_ready(state);
     }
 
     // the manager took the world map's lease away, or refused it

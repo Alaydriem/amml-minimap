@@ -28,3 +28,17 @@ fn a_note_shows_an_info_mark() {
     assert!(scene.mesh.draws_text(&IconText::of(Icon::Info)));
     assert!(!scene.mesh.draws_text(&IconText::of(Icon::Check)));
 }
+
+mod players {
+    use crate::support::Scene;
+
+    #[test]
+    fn a_full_list_of_chosen_players_names_the_limit() {
+        let mut scene = Scene::new(false);
+        scene.ui.show_chosen_full(256);
+
+        scene.frame((1200.0, 700.0), false, &[]);
+
+        assert!(scene.mesh.draws_text("At most 256 players can be chosen"));
+    }
+}

@@ -7,7 +7,7 @@ use minimap_runtime::services::CaptureReplay;
 use minimap_runtime::structs::{ScanPlan, TickInput};
 use minimap_store::structs::WorldIdentity;
 
-use crate::Host;
+use crate::{FakeFaces, Host, PlayerChain};
 
 const M: u32 = 0x4D;
 const EQUALS: u32 = 0xBB;
@@ -173,4 +173,78 @@ fn a_tick_through_the_map_session_plans_a_scan_on_the_manager() {
     assert!(!plan.candidates.is_empty(), "the plan asks for chunks around the player");
     session.shutdown();
     let _dir = host.shutdown();
+}
+
+#[test]
+fn heads_show_after_the_key_and_the_manager_saves_it() {
+    let mut chain = PlayerChain::new();
+    let before = (chain.faces_drawn(), chain.pointers_drawn());
+
+    chain.cycle_players();
+    chain.run(30);
+    let after = (chain.faces_drawn(), chain.pointers_drawn());
+    let path = chain.config_file();
+    let _dir = chain.shutdown();
+
+    assert_eq!(before, (0, 1), "the arrow alone");
+    assert_eq!(after, (PlayerChain::BOTH, 1), "both heads, and the pointer of the own one");
+    let config: Config = hcl::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(config.players.show, 1);
+}
+
+#[test]
+fn the_provider_stops_and_the_arrow_comes_back() {
+    let mut chain = PlayerChain::shown();
+    let heads = chain.faces_drawn();
+
+    chain.provider_gone();
+    chain.run(3);
+    let reads = FakeFaces::reads();
+    chain.run(5);
+
+    assert_eq!(heads, PlayerChain::BOTH);
+    assert_eq!((chain.faces_drawn(), chain.pointers_drawn()), (0, 1), "the arrow and no head");
+    assert_eq!(FakeFaces::reads(), reads, "the gone provider is not asked");
+    let _dir = chain.shutdown();
+}
+
+#[test]
+fn the_provider_starts_again_and_the_heads_come_back() {
+    let mut chain = PlayerChain::shown();
+    chain.provider_gone();
+    chain.run(3);
+    let gone = chain.faces_drawn();
+
+    chain.provider_ready();
+    chain.run(5);
+
+    assert_eq!(gone, 0);
+    assert_eq!((chain.faces_drawn(), chain.pointers_drawn()), (PlayerChain::BOTH, 1));
+    let _dir = chain.shutdown();
+}
+
+#[test]
+fn only_chosen_shows_the_player_that_the_list_names_and_the_user_picked() {
+    // on the 1280 by 720 screen: the Players button of the card, and the switch of the only row
+    const PLAYERS: (f32, f32) = (86.0, 243.0);
+    const SWITCH: (f32, f32) = (279.0, 596.5);
+    let mut chain = PlayerChain::new();
+    chain.join("Alex");
+    // Everyone, then Only chosen
+    chain.cycle_players();
+    chain.cycle_players();
+    chain.run(10);
+    chain.open_world_map();
+    let before = chain.map_faces_drawn();
+
+    chain.click(PLAYERS);
+    chain.click(SWITCH);
+    chain.run(20);
+    let after = chain.map_faces_drawn();
+    let path = chain.config_file();
+    let _dir = chain.shutdown();
+
+    assert_eq!((before, after), (1, PlayerChain::BOTH), "the own head, then the chosen player's too");
+    let config: Config = hcl::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(config.players.show, 2);
 }

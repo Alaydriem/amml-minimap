@@ -71,6 +71,13 @@ keybind "toggle_coordinates" {
   scope       = "Global"
   config_path = "keys.toggle_coordinates"
 }
+keybind "cycle_players" {
+  label       = "Cycle players"
+  default     = "F3+H"
+  capability  = "Hud"
+  scope       = "Global"
+  config_path = "keys.cycle_players"
+}
 
 section "general" {
   title = "General"
@@ -380,6 +387,25 @@ section "waypoints" {
   }
 }
 
+section "players" {
+  title = "Players"
+
+  field "players.show" {
+    label   = "Show players"
+    help    = "Only chosen: open the world map (M), then Players, and turn players on"
+    kind    = { enum = { options = [{ value = 0, label = "Off" }, { value = 1, label = "Everyone" }, { value = 2, label = "Only chosen" }] } }
+    default = 0
+    apply   = "Live"
+  }
+  field "players.head_scale" {
+    label   = "Head size"
+    help    = "Size of the player heads on both maps"
+    kind    = { float = { min = 0.5, max = 3.0, step = 0.05 } }
+    default = 0.75
+    apply   = "Live"
+  }
+}
+
 section "terrain" {
   title = "Terrain"
 
@@ -658,6 +684,12 @@ section "keys" {
     label   = "Show or hide coordinates"
     kind    = "chord"
     default = "Ctrl+K"
+    apply   = "Live"
+  }
+  field "keys.cycle_players" {
+    label   = "Cycle players"
+    kind    = "chord"
+    default = "F3+H"
     apply   = "Live"
   }
 }

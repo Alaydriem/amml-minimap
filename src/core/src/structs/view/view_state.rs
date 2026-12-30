@@ -1,3 +1,5 @@
+use crate::structs::player::ShowPlayers;
+
 // what the player is looking at; shared by input handling and drawing
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewState {
@@ -14,6 +16,8 @@ pub struct ViewState {
     // world map overlays, switched from the tools block and saved to config
     pub show_chunk_grid: bool,
     pub show_slime_chunks: bool,
+    // which other players the maps show
+    pub show_players: ShowPlayers,
     // a fixed world map centre in blocks, set by picking a waypoint; it wins over the offset
     pub anchor: Option<(f64, f64)>,
 }
@@ -30,6 +34,7 @@ impl ViewState {
             show_coordinates: true,
             show_chunk_grid: false,
             show_slime_chunks: false,
+            show_players: ShowPlayers::Off,
             anchor: None,
         }
     }

@@ -1,7 +1,7 @@
-use crate::config::{CaveModeConfig, Config, MiniMapConfig, TerrainConfig, WorldMapConfig};
+use crate::config::{CaveModeConfig, Config, MiniMapConfig, PlayersConfig, TerrainConfig, WorldMapConfig};
 
-// the rules the manager's per-field schema cannot hold: one value bounded by another, and the size of the
-// name-to-colour maps, which are not schema fields
+// the rules the manager's per-field schema cannot hold: one value bounded by another, a number that is not
+// finite, and the size of the name-to-colour maps, which are not schema fields
 pub struct ConfigClamp;
 
 impl ConfigClamp {
@@ -11,6 +11,7 @@ impl ConfigClamp {
             world_map: Self::world_map(config.world_map),
             cave_mode: Self::cave_mode(config.cave_mode),
             terrain: Self::terrain(config.terrain),
+            players: Self::players(config.players),
             ..config
         }
     }
@@ -30,6 +31,15 @@ impl ConfigClamp {
 
     fn cave_mode(c: CaveModeConfig) -> CaveModeConfig {
         CaveModeConfig { band_margin: c.band_margin.clamp(0, (c.band_size / 2 - 1).max(0)), ..c }
+    }
+
+    fn players(c: PlayersConfig) -> PlayersConfig {
+        let head_scale = if c.head_scale.is_finite() {
+            c.head_scale.clamp(PlayersConfig::MIN_HEAD_SCALE, PlayersConfig::MAX_HEAD_SCALE)
+        } else {
+            PlayersConfig::default().head_scale
+        };
+        PlayersConfig { head_scale, ..c }
     }
 
     fn terrain(mut c: TerrainConfig) -> TerrainConfig {

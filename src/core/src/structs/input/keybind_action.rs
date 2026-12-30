@@ -9,10 +9,11 @@ pub enum KeybindAction {
     AddWaypoint,
     ToggleCave,
     ToggleCoordinates,
+    CyclePlayers,
 }
 
 impl KeybindAction {
-    pub const ALL: [KeybindAction; 7] = [
+    pub const ALL: [KeybindAction; 8] = [
         Self::ToggleWorldMap,
         Self::ToggleMinimap,
         Self::ZoomIn,
@@ -20,6 +21,7 @@ impl KeybindAction {
         Self::AddWaypoint,
         Self::ToggleCave,
         Self::ToggleCoordinates,
+        Self::CyclePlayers,
     ];
 
     pub fn from_index(index: u16) -> Option<KeybindAction> {
@@ -36,6 +38,7 @@ impl KeybindAction {
             Self::AddWaypoint => "add_waypoint",
             Self::ToggleCave => "toggle_cave",
             Self::ToggleCoordinates => "toggle_coordinates",
+            Self::CyclePlayers => "cycle_players",
         }
     }
 }

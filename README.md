@@ -57,13 +57,20 @@ Install it with the [AMML launcher](https://github.com/alaydriem/amml/releases/l
 | <kbd>N</kbd> | Add a waypoint at your position |
 | <kbd>F3</kbd> + <kbd>K</kbd> | Cave mode on / off |
 | <kbd>Ctrl</kbd> + <kbd>K</kbd> | Show / hide coordinates |
+| <kbd>F3</kbd> + <kbd>H</kbd> | Cycle players: Off, Everyone, Only chosen |
 | <kbd>Esc</kbd> | Close the world map, menu or dialog |
 | Mouse wheel | Zoom the world map |
 | Left-drag | Pan the world map |
 | Right-click | Map menu (waypoints, copy coordinates, export) |
 | <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Undo a waypoint removal |
 
-The first seven keys can be changed on the mod manager's Keybinds page.
+The first eight keys can be changed on the mod manager's Keybinds page.
+
+## Show players
+
+Both maps can show the other players on the locator bar as their heads. This needs the [Heads mod](https://github.com/alaydriem/amml-heads).
+
+To choose which players **Only chosen** shows, open the world map (<kbd>M</kbd>), then **Players**, and turn players on. The choice is saved in `mods/amml/@alaydriem/minimap/data/players.json`.
 
 ## Configuration
 
@@ -83,6 +90,8 @@ Settings are in the mod manager panel and saved to `mods/amml/@alaydriem/minimap
 | `terrain.shadow.render_style` | Shadow map | Flat, Gradient or Shadow map |
 | `terrain.enable_transparent_water` | `true` | Show the ground under shallow water |
 | `memory.gpu_texture_budget_mb` | `496` | GPU memory for map tiles |
+| `players.show` | Off | Show players: Off, Everyone or Only chosen |
+| `players.head_scale` | `0.75` | Head size on both maps, 0.5 to 3.0 |
 
 Custom colours and the export folder are set in `config.hcl` only:
 

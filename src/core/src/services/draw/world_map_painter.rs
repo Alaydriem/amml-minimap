@@ -41,22 +41,24 @@ impl WorldMapPainter {
             draw.push(DrawCommand::Sampler(SamplerKind::Linear));
         }
 
-        let player = (f64::from(frame.camera.x), f64::from(frame.camera.z));
-        let pp = turn.apply(WorldMapLayout::to_screen(player, frame.centre, frame.zoom, frame.display));
-        let (sin, cos) = (frame.camera.render_yaw_rad() + frame.angle).sin_cos();
-        let rotate = |x: f32, z: f32| (pp.0 + (x * cos - z * sin), pp.1 + (x * sin + z * cos));
-        draw.push(DrawCommand::TriangleFilled {
-            a: rotate(0.0, -12.0),
-            b: rotate(-7.0, 12.0),
-            c: rotate(7.0, 12.0),
-            colour: Self::ARROW_OUTLINE.packed(),
-        });
-        draw.push(DrawCommand::TriangleFilled {
-            a: rotate(0.0, -9.0),
-            b: rotate(-5.0, 12.0),
-            c: rotate(5.0, 12.0),
-            colour: Self::ARROW_FILL.packed(),
-        });
+        if !frame.own_head {
+            let player = (f64::from(frame.camera.x), f64::from(frame.camera.z));
+            let pp = turn.apply(WorldMapLayout::to_screen(player, frame.centre, frame.zoom, frame.display));
+            let (sin, cos) = (frame.camera.render_yaw_rad() + frame.angle).sin_cos();
+            let rotate = |x: f32, z: f32| (pp.0 + (x * cos - z * sin), pp.1 + (x * sin + z * cos));
+            draw.push(DrawCommand::TriangleFilled {
+                a: rotate(0.0, -12.0),
+                b: rotate(-7.0, 12.0),
+                c: rotate(7.0, 12.0),
+                colour: Self::ARROW_OUTLINE.packed(),
+            });
+            draw.push(DrawCommand::TriangleFilled {
+                a: rotate(0.0, -9.0),
+                b: rotate(-5.0, 12.0),
+                c: rotate(5.0, 12.0),
+                colour: Self::ARROW_FILL.packed(),
+            });
+        }
 
         if frame.show_coordinates {
             let (x, _, z) = frame.player_block;

@@ -126,3 +126,54 @@ msgstr ""
 
 msgid "Save"
 msgstr ""
+
+#. A message when no more players can be chosen; {count} is the limit
+#, python-brace-format
+msgid "At most {count} player can be chosen"
+msgid_plural "At most {count} players can be chosen"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Show players"
+msgstr ""
+
+#. One of the three choices of the Show players switch; keep it very short
+msgid "Off"
+msgstr ""
+
+#. One of the three choices of the Show players switch; keep it very short
+msgid "Everyone"
+msgstr ""
+
+#. One of the three choices of the Show players switch; keep it very short
+msgid "Chosen"
+msgstr ""
+
+msgid "Players"
+msgstr ""
+
+#. Beside the name of a chosen player who is not in the world or on the server
+msgid "offline"
+msgstr ""
+
+#. In the player list, for a player whose name is empty
+msgid "Unnamed player"
+msgstr ""
+
+msgid "Search players"
+msgstr ""
+
+msgid "No players to show"
+msgstr ""
+
+#. Under the Show players switch; Heads is the name of a mod
+msgid "Needs the Heads mod"
+msgstr ""
+
+msgid "Needs a newer AMML or game version"
+msgstr ""
+
+#. How many of the players in the list are chosen
+#, python-brace-format
+msgid "{chosen} of {listed}"
+msgstr ""

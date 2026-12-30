@@ -11,6 +11,7 @@ impl ConfigMerge {
         out.mini_map = new.mini_map.clone();
         out.smooth_camera = new.smooth_camera.clone();
         out.keys = new.keys.clone();
+        out.players = new.players.clone();
         out.terrain.enable = new.terrain.enable;
         let (world, next) = (&mut out.world_map, &new.world_map);
         world.show_coordinates = next.show_coordinates;

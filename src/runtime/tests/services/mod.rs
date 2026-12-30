@@ -5,6 +5,8 @@ mod capture_writer;
 mod export_service;
 mod game_side;
 mod journal_outbox;
+mod player_copy;
+mod players_sync;
 mod render_side;
 mod runtime;
 mod surface_ledger;

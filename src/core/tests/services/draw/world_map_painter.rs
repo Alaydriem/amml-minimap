@@ -20,6 +20,7 @@ fn paint_turned(zoom: f32, show_coordinates: bool, regions: &[(RegionPos, Option
         dim: 0,
         angle,
         regions,
+        own_head: false,
     };
     let mut draw = DrawList::new();
     WorldMapPainter::paint(&frame, &mut draw);
@@ -92,6 +93,7 @@ fn the_bottom_text_adds_the_nether_position_when_asked() {
         dim: 0,
         angle: 0.0,
         regions: &[],
+        own_head: false,
     };
     let mut draw = DrawList::new();
     WorldMapPainter::paint(&frame, &mut draw);
@@ -100,4 +102,29 @@ fn the_bottom_text_adds_the_nether_position_when_asked() {
         _ => None,
     });
     assert_eq!(text.as_deref(), Some("X: -20  Z: 128   Nether -3, 16   Zoom: 1.00x"));
+}
+
+#[test]
+fn the_arrow_is_drawn_only_without_an_own_head() {
+    let triangles = |own_head| {
+        let mut draw = DrawList::new();
+        let frame = WorldMapFrame {
+            display: (800.0, 600.0),
+            centre: (128.0, 128.0),
+            zoom: 1.0,
+            camera: CameraPose { x: 128.0, z: 128.0, yaw: 0.0 },
+            player_block: (128, 64, 128),
+            font_size: 18.0,
+            show_coordinates: false,
+            show_nether_coordinates: false,
+            dim: 0,
+            angle: 0.0,
+            regions: &[],
+            own_head,
+        };
+        WorldMapPainter::paint(&frame, &mut draw);
+        draw.commands.iter().filter(|c| matches!(c, DrawCommand::TriangleFilled { .. })).count()
+    };
+    assert_eq!(triangles(false), 2);
+    assert_eq!(triangles(true), 0);
 }

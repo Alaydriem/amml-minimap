@@ -7,6 +7,9 @@ pub mod menu_item;
 pub mod menu_target;
 pub mod message_kind;
 pub mod message_line;
+pub mod message_text;
+pub mod open_list;
+pub mod player_row;
 pub mod ui_frame;
 pub mod waypoint_dialog;
 
@@ -19,5 +22,8 @@ pub use menu_item::MenuItem;
 pub use menu_target::MenuTarget;
 pub use message_kind::MessageKind;
 pub use message_line::MessageLine;
+pub use message_text::MessageText;
+pub use open_list::OpenList;
+pub use player_row::PlayerRow;
 pub use ui_frame::UiFrame;
 pub use waypoint_dialog::WaypointDialog;

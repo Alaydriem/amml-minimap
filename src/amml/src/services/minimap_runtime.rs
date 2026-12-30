@@ -7,7 +7,7 @@ use amml_api::{Client, Ctx, Logger};
 use minimap_link::services::{KeyFeed, MinimapFrameHandler};
 use minimap_link::structs::Descriptor;
 
-use crate::services::{KeyListener, MapSession, WorldIdentityReader, WorldTracker};
+use crate::services::{FaceLink, KeyListener, MapSession, RosterQueue, WorldIdentityReader, WorldTracker};
 use crate::types::{LinkState, QueuedColumn, RuntimeState};
 
 // what the listeners share: the mod's context, its data folder and the state of the current enable. Every listener
@@ -18,6 +18,9 @@ pub struct MinimapRuntime {
     log: Logger,
     // the world map's Escape and Ctrl+Z; outside the state lock, so a key listener on the input thread never waits
     keys: Arc<KeyFeed>,
+    // filled by listeners and read by the tracker; outside the state lock, so a listener never waits for a tick
+    roster: Arc<RosterQueue>,
+    faces: Arc<FaceLink>,
     state: Mutex<RuntimeState>,
 }
 
@@ -32,7 +35,8 @@ impl MinimapRuntime {
         let link = ManagerLink::start(ctx, Descriptor::TEXT, Some(handler))?;
         let state = RuntimeState::new(LinkState::Waiting { link, slot, keys: Arc::clone(&keys) });
         let data_dir = data_dir.to_path_buf();
-        Ok(Arc::new(Self { ctx: *ctx, data_dir, log: ctx.log(), keys, state: Mutex::new(state) }))
+        let (roster, faces) = (Arc::new(RosterQueue::new()), Arc::new(FaceLink::new()));
+        Ok(Arc::new(Self { ctx: *ctx, data_dir, log: ctx.log(), keys, roster, faces, state: Mutex::new(state) }))
     }
 
     // once per client tick: the session starts when the manager is there, then the tracker ticks
@@ -51,7 +55,17 @@ impl MinimapRuntime {
         KeyListener::on_key(&self.keys, event, self.ctx.input().modifiers().f3());
     }
 
+    pub fn roster(&self) -> &Arc<RosterQueue> {
+        &self.roster
+    }
+
+    pub fn faces(&self) -> &Arc<FaceLink> {
+        &self.faces
+    }
+
+    // the list of the players who are online is that of the world that was left
     pub fn world_left(&self) {
+        self.roster.clear();
         let Ok(mut state) = self.state.lock() else { return };
         if let Some(tracker) = state.tracker.as_mut() {
             tracker.leave();
@@ -95,7 +109,8 @@ impl MinimapRuntime {
         };
         match MapSession::open(link, &slot, keys, &self.data_dir) {
             Ok(session) => {
-                state.tracker = Some(WorldTracker::new(&self.ctx, session, &self.data_dir));
+                let (roster, faces) = (Arc::clone(&self.roster), Arc::clone(&self.faces));
+                state.tracker = Some(WorldTracker::new(&self.ctx, session, &self.data_dir, roster, faces));
                 state.link = LinkState::Attached;
                 self.log.info("minimap linked", &[]);
             }

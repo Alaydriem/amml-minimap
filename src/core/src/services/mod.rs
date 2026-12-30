@@ -7,6 +7,7 @@ pub mod draw;
 pub mod export;
 pub mod input;
 pub mod memory;
+pub mod players;
 pub mod scan;
 pub mod slime;
 pub mod telemetry;

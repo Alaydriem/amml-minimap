@@ -1,3 +1,4 @@
+use minimap_core::structs::player::FaceRequest;
 use minimap_core::structs::pos::ChunkPos;
 
 use crate::structs::CursorAction;
@@ -12,4 +13,8 @@ pub struct ScanPlan {
     pub cursor: CursorAction,
     // game biome IDs whose internal names the host answers with the biome-name lookup; refilled each tick
     pub biome_requests: Vec<u16>,
+    // the host reads where the other players are and hands them to the runtime
+    pub read_players: bool,
+    // faces the host asks the provider for and answers; refilled each tick
+    pub face_requests: Vec<FaceRequest>,
 }

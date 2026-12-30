@@ -9,7 +9,7 @@ use minimap_core::structs::biome::{BiomePalette, RegionBiomes};
 use minimap_core::structs::pos::RegionPos;
 
 use crate::errors::StoreError;
-use crate::services::{BiomeKeyFile, CachePaths, Journal, LineFile, RegionFiles, WaypointFile};
+use crate::services::{BiomeKeyFile, CachePaths, Journal, LineFile, PlayerFile, RegionFiles, WaypointFile};
 use crate::structs::{JournalRecord, RegionSnapshot, StoreCommand, StoreEvent, StoreSettings};
 
 // runs on the store thread: owns the journals and region files, answers commands with events
@@ -103,6 +103,23 @@ impl StoreWorker {
                 self.emit(StoreEvent::WaypointsLoaded { path, waypoints });
             }),
             StoreCommand::WriteWaypoints { path, waypoints } => WaypointFile::save(&path, &waypoints),
+            // the reader of the answer logs a failure, once for each reason
+            StoreCommand::LoadPlayers { path } => {
+                let event = match PlayerFile::load(&path) {
+                    Ok(players) => StoreEvent::PlayersLoaded { path, players },
+                    Err(error) => StoreEvent::PlayersLoadFailed { path, reason: error.to_string() },
+                };
+                self.emit(event);
+                Ok(())
+            }
+            StoreCommand::WritePlayers { path, players } => match PlayerFile::save(&path, &players) {
+                // the load has logged the reason; the sender tries again
+                Err(StoreError::PlayerFileNotCopied(_)) => {
+                    self.emit(StoreEvent::PlayersNotCopied { path });
+                    Ok(())
+                }
+                result => result,
+            },
             StoreCommand::ListRegions { dim } => self.list_regions(dim),
         };
         if let Err(error) = result {

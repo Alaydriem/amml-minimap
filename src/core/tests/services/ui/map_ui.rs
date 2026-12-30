@@ -1,7 +1,9 @@
+use minimap_core::services::players::ChosenPlayers;
 use minimap_core::services::ui::MapUi;
 use minimap_core::services::waypoints::WaypointStore;
 use minimap_core::structs::export::ExportKind;
-use minimap_core::structs::ui::{MapAction, MenuItem, MenuTarget, MessageKind};
+use minimap_core::structs::player::{PlayerKey, ShowPlayers};
+use minimap_core::structs::ui::{MapAction, MenuItem, MenuTarget, MessageKind, MessageText, OpenList, PlayerRow};
 use minimap_core::structs::view::ViewState;
 use minimap_core::structs::waypoint::WaypointSource;
 
@@ -87,7 +89,7 @@ fn copy_coordinates_puts_x_tilde_z_for_ground_and_x_y_z_for_a_marker() {
     ui.open_menu(AT, GROUND);
     choose(&mut ui, &mut store, MenuItem::CopyCoordinates);
     assert_eq!(ui.take_clipboard().as_deref(), Some("38, ~, -26"));
-    assert_eq!(ui.message().unwrap().text, "Copied 38, ~, -26");
+    assert_eq!(ui.message().unwrap().text, MessageText::Plain("Copied 38, ~, -26".to_string()));
     assert_eq!(ui.message().unwrap().kind, MessageKind::Done);
     assert!(ui.take_clipboard().is_none());
     ui.open_menu(AT, MenuTarget::Marker(home));
@@ -101,12 +103,12 @@ fn remove_shows_how_to_undo_and_undo_remove_puts_it_back_in_its_place() {
     ui.open_menu(AT, MenuTarget::Marker(home));
     choose(&mut ui, &mut store, MenuItem::RemoveWaypoint);
     assert_eq!(store.len(), 2);
-    assert_eq!(ui.message().unwrap().text, "Removed \"Home\" - press Ctrl+Z to undo");
+    assert_eq!(ui.message().unwrap().text, MessageText::Plain("Removed \"Home\" - press Ctrl+Z to undo".to_string()));
     assert_eq!(ui.message().unwrap().kind, MessageKind::Info);
     assert!(ui.can_undo());
     act(&mut ui, &mut store, MapAction::UndoRemove, "");
     assert_eq!(store.waypoints()[1].id, home);
-    assert_eq!(ui.message().unwrap().text, "Restored \"Home\"");
+    assert_eq!(ui.message().unwrap().text, MessageText::Plain("Restored \"Home\"".to_string()));
     assert!(!ui.can_undo());
 }
 
@@ -147,7 +149,7 @@ fn hiding_waypoints_flips_the_menu_label_and_says_so() {
     ui.open_menu(AT, GROUND);
     choose(&mut ui, &mut store, MenuItem::ToggleWaypoints);
     assert!(!ui.waypoints_shown());
-    assert_eq!(ui.message().unwrap().text, "Waypoints hidden");
+    assert_eq!(ui.message().unwrap().text, MessageText::Plain("Waypoints hidden".to_string()));
     assert_eq!(MenuItem::ToggleWaypoints.label(ui.waypoints_shown()), "Show waypoints");
     ui.reset();
     assert!(!ui.waypoints_shown());
@@ -162,7 +164,7 @@ fn a_save_on_a_full_world_keeps_the_dialog_and_says_why() {
     choose(&mut ui, &mut store, MenuItem::AddWaypoint);
     act(&mut ui, &mut store, MapAction::SaveDialog, "Two");
     assert!(ui.dialog().is_some());
-    assert_eq!(ui.message().unwrap().text, "This world already has 1 waypoints");
+    assert_eq!(ui.message().unwrap().text, MessageText::Plain("This world already has 1 waypoints".to_string()));
     assert_eq!(store.len(), 1);
 }
 
@@ -245,4 +247,113 @@ fn close_world_map_closes_the_map_its_menu_and_its_dialog() {
 
     assert!(!view.world_map_open && view.anchor.is_none());
     assert!(!ui.is_open());
+}
+
+fn players(names: &[&str], chosen: &ChosenPlayers) -> Vec<PlayerRow> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let key = PlayerKey::Xuid((*name).to_owned());
+            PlayerRow { chosen: chosen.contains(&key), key, name: (*name).to_owned(), actor: Some(i as i64 + 2) }
+        })
+        .collect()
+}
+
+#[test]
+fn opening_players_closes_waypoints() {
+    let (mut ui, mut view) = (MapUi::new(1.0), ViewState::new(5));
+    apply(&mut ui, &mut view, MapAction::ToggleList, 0);
+
+    apply(&mut ui, &mut view, MapAction::TogglePlayerList, 0);
+    let players = (ui.open_list(), ui.list_open());
+    apply(&mut ui, &mut view, MapAction::ToggleList, 0);
+    let waypoints = ui.open_list();
+    apply(&mut ui, &mut view, MapAction::TogglePlayerList, 0);
+    apply(&mut ui, &mut view, MapAction::TogglePlayerList, 0);
+
+    assert_eq!(players, (OpenList::Players, false));
+    assert_eq!(waypoints, OpenList::Waypoints);
+    assert_eq!(ui.open_list(), OpenList::None);
+}
+
+#[test]
+fn leaving_the_world_closes_the_player_list() {
+    let (mut ui, mut view) = (MapUi::new(1.0), ViewState::new(5));
+    apply(&mut ui, &mut view, MapAction::TogglePlayerList, 0);
+
+    ui.reset();
+
+    assert_eq!(ui.open_list(), OpenList::None);
+}
+
+#[test]
+fn the_card_sets_which_players_are_shown() {
+    let (mut ui, mut view) = (MapUi::new(1.0), ViewState::new(5));
+
+    apply(&mut ui, &mut view, MapAction::SetShowPlayers(ShowPlayers::Chosen), 0);
+
+    assert_eq!(view.show_players, ShowPlayers::Chosen);
+}
+
+#[test]
+fn a_full_list_shows_a_message_and_adds_nobody() {
+    let mut chosen = ChosenPlayers::new();
+    for i in 0..ChosenPlayers::CAPACITY {
+        chosen.toggle(&PlayerKey::Xuid(format!("old{i}")), "old").unwrap();
+    }
+    let rows = players(&["Alex"], &chosen);
+    let mut ui = MapUi::new(1.0);
+
+    ui.toggle_chosen(&rows, 0, &mut chosen);
+
+    assert_eq!(chosen.entries().len(), ChosenPlayers::CAPACITY);
+    assert!(!chosen.contains(&rows[0].key));
+    assert_eq!(ui.message().unwrap().text, MessageText::ChosenFull(ChosenPlayers::CAPACITY));
+}
+
+#[test]
+fn a_row_switch_changes_the_player_of_that_row_to_the_other_state() {
+    let mut chosen = ChosenPlayers::new();
+    let rows = players(&["Alex", "Bo"], &chosen);
+    let mut ui = MapUi::new(1.0);
+
+    ui.toggle_chosen(&rows, 1, &mut chosen);
+    // the same rows again, not yet rebuilt: the switch that showed off asks for on, not for a flip
+    ui.toggle_chosen(&rows, 1, &mut chosen);
+    ui.toggle_chosen(&rows, 7, &mut chosen);
+
+    let names: Vec<&str> = chosen.entries().iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Bo"]);
+    assert!(ui.message().is_none());
+}
+
+#[test]
+fn a_press_on_chosen_opens_the_player_list() {
+    let (mut ui, mut view) = (MapUi::new(1.0), ViewState::new(5));
+    let chosen = MapAction::SetShowPlayers(ShowPlayers::Chosen);
+    apply(&mut ui, &mut view, MapAction::ToggleList, 0);
+
+    apply(&mut ui, &mut view, chosen, 0);
+    assert_eq!(ui.open_list(), OpenList::Players);
+    // a second press keeps it open, and so do the other two choices
+    for action in
+        [chosen, MapAction::SetShowPlayers(ShowPlayers::Off), MapAction::SetShowPlayers(ShowPlayers::Everyone)]
+    {
+        apply(&mut ui, &mut view, action, 0);
+        assert_eq!(ui.open_list(), OpenList::Players);
+    }
+}
+
+#[test]
+fn a_change_of_show_players_off_and_everyone_opens_no_list() {
+    let (mut ui, mut view) = (MapUi::new(1.0), ViewState::new(5));
+
+    for players in [ShowPlayers::Everyone, ShowPlayers::Off] {
+        apply(&mut ui, &mut view, MapAction::SetShowPlayers(players), 0);
+        assert_eq!(ui.open_list(), OpenList::None);
+        assert!(ui.message().is_none());
+    }
+    apply(&mut ui, &mut view, MapAction::SetShowPlayers(ShowPlayers::Chosen), 0);
+    assert!(ui.message().is_none());
 }

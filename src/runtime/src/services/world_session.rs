@@ -538,8 +538,11 @@ impl WorldSession {
                     self.restores.extend(chunks);
                 }
                 StoreEvent::Failed(message) => curia::warn!("store command failed", { error: message }),
-                // waypoints go through the game side's store, never the session's
-                StoreEvent::WaypointsLoaded { .. } => {}
+                // waypoints and chosen players go through the game side's store, never the session's
+                StoreEvent::WaypointsLoaded { .. }
+                | StoreEvent::PlayersLoaded { .. }
+                | StoreEvent::PlayersLoadFailed { .. }
+                | StoreEvent::PlayersNotCopied { .. } => {}
                 StoreEvent::RegionList { dim, regions } => self.on_region_list(dim, regions),
                 StoreEvent::BiomeKeysLoaded { table } => self.on_biome_keys(table),
                 StoreEvent::BiomeKeysNotSaved => Shared::lock(&self.shared.biome_keys).mark_dirty(),

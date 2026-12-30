@@ -8,25 +8,27 @@ use minimap_core::services::camera::SmoothCamera;
 use minimap_core::services::cave::{LayerIds, LayerSelector};
 use minimap_core::services::draw::{
     CaveBadgePainter, ChunkGridPainter, ExploredMaskCache, GpuResidency, MapRotation, MinimapComposer, MinimapPainter,
-    NorthPainter, RegionOrder, SlimeOverlayPainter, TextScale, TextureBudget, WaypointPainter, WorldMapLayout,
-    WorldMapPainter,
+    NorthPainter, PlayerPainter, RegionOrder, SlimeOverlayPainter, TextScale, TextureBudget, WaypointPainter,
+    WorldMapLayout, WorldMapPainter,
 };
 use minimap_core::services::input::InputController;
+use minimap_core::services::players::FaceBook;
 use minimap_core::services::ui::WaypointFilter;
 use minimap_core::structs::draw::{
     DrawList, ExploredChunks, MapLayer, MinimapFrame, ResidencyDecision, TextureGrant, TextureOp, WorldMapFrame,
 };
 use minimap_core::structs::export::{ExportKind, ViewRegions};
+use minimap_core::structs::player::ShowPlayers;
 use minimap_core::structs::pos::RegionPos;
 use minimap_core::structs::tile::Tile;
-use minimap_core::structs::ui::{HintKeys, HoverInfo, MapAction, MenuTarget, UiFrame};
+use minimap_core::structs::ui::{HintKeys, HoverInfo, MapAction, MenuTarget, OpenList, UiFrame};
 use minimap_core::structs::view::{CameraPose, PlayerSnapshot, ViewState};
 use minimap_core::structs::waypoint::Waypoint;
 use minimap_ui::map::LayerTextures;
 use minimap_ui::runtime::LayerPainter;
 use minimap_ui::text::MapWords;
 
-use crate::services::{ExportService, HoverBiomeReader, WaypointSync};
+use crate::services::{ExportService, HoverBiomeReader, PlayerCopy, WaypointSync};
 use crate::structs::{LayerInput, LayerPaint, LayerReply, Shared};
 
 // everything the render thread calls, one manager layer at a time: the corner map on Hud, the world map and
@@ -42,6 +44,11 @@ pub struct RenderSide {
     // the render thread's copy of the waypoints, refreshed when the store's revision moves
     waypoints: Vec<Waypoint>,
     waypoint_revision: Option<u64>,
+    player_painter: PlayerPainter,
+    players: PlayerCopy,
+    // the revision of the face atlas that each layer holds
+    hud_faces: Option<u64>,
+    overlay_faces: Option<u64>,
     prev_right: bool,
     // the left button went down on the menu, the dialog or a panel, so it does not pan the map until released
     left_to_ui: bool,
@@ -129,6 +136,10 @@ impl RenderSide {
             waypoint_painter: WaypointPainter::new(config),
             waypoints: Vec::new(),
             waypoint_revision: None,
+            player_painter: PlayerPainter::new(config),
+            players: PlayerCopy::new(),
+            hud_faces: None,
+            overlay_faces: None,
             prev_right: false,
             left_to_ui: false,
             exports,
@@ -167,8 +178,9 @@ impl RenderSide {
             list_rows: Vec::new(),
             hud_painter: LayerPainter::new(),
             overlay_painter: LayerPainter::new(),
-            hud_textures: LayerTextures::new(1),
-            overlay_textures: LayerTextures::new(tiles),
+            // the corner map or the region tiles, and the face atlas
+            hud_textures: LayerTextures::new(2),
+            overlay_textures: LayerTextures::new(tiles + 1),
             hud: LayerPaint::new(),
             overlay: LayerPaint::new(),
             last_time: None,
@@ -192,6 +204,7 @@ impl RenderSide {
         let world = &config.world_map;
         self.minimap = MinimapPainter::new(&config.mini_map);
         self.waypoint_painter = WaypointPainter::new(config);
+        self.player_painter = PlayerPainter::new(config);
         self.input = InputController::new(config);
         self.font_size = config.font_size;
         self.widget_scale = config.mini_map.widget_scale;
@@ -210,11 +223,13 @@ impl RenderSide {
     }
 
     pub fn gpu_textures(&self) -> usize {
-        self.residency.len() + usize::from(self.minimap_uploaded)
+        self.residency.len() + usize::from(self.minimap_uploaded) + self.face_atlases()
     }
 
+    // the region tiles and the face atlases
     pub fn gpu_texture_bytes(&self) -> usize {
-        self.residency.resident_bytes()
+        let (width, height) = FaceBook::ATLAS;
+        self.residency.resident_bytes() + self.face_atlases() * width as usize * height as usize * 4
     }
 
     pub fn gpu_texture_budget_bytes(&self) -> usize {
@@ -236,6 +251,11 @@ impl RenderSide {
     // the last pass's texture upload time in microseconds and bytes
     pub fn upload_stats(&self) -> (u32, u64) {
         (self.upload_us, self.upload_bytes)
+    }
+
+    // the layers that hold a face atlas
+    fn face_atlases(&self) -> usize {
+        usize::from(self.hud_faces.is_some()) + usize::from(self.overlay_faces.is_some())
     }
 
     pub fn take_clipboard(&mut self) -> Option<String> {
@@ -264,6 +284,7 @@ impl RenderSide {
                 if self.hud_textures.ensure_context(ctx) {
                     self.minimap_uploaded = false;
                     self.composer.invalidate();
+                    self.hud_faces = None;
                 }
                 self.paint_hud(ctx, display, &player, &view)
             }
@@ -276,6 +297,7 @@ impl RenderSide {
                 if self.overlay_textures.ensure_context(ctx) {
                     self.residency.release_all(&mut self.overlay.stage.ops);
                     self.overlay.stage.clear();
+                    self.overlay_faces = None;
                 }
                 self.paint_overlay(ctx, display, &player)
             }
@@ -297,7 +319,14 @@ impl RenderSide {
         }
         let text_scale = TextScale::for_display(input.height as f32);
         self.text_size = self.font_size * text_scale;
-        let map_open = Shared::lock(&self.shared.view).world_map_open;
+        let (map_open, show_players) = {
+            let view = Shared::lock(&self.shared.view);
+            (view.world_map_open, view.show_players)
+        };
+        let listing = map_open && Shared::lock(&self.shared.ui).open_list() == OpenList::Players;
+        let search = listing.then(|| self.overlay_painter.player_search());
+        let in_view = self.overlay_painter.player_rows();
+        self.players.refresh(&self.shared.players, show_players, map_open, search, in_view, dt);
         let mut ui = Shared::lock(&self.shared.ui);
         ui.set_scale(self.widget_scale * text_scale);
         ui.tick(dt);
@@ -349,6 +378,8 @@ impl RenderSide {
             waypoints: &self.waypoints,
             rows: &self.list_rows,
             in_dimension: 0,
+            players: self.players.list(),
+            players_state: self.players.state(),
             player_block: player.block(),
             dim: player.dim,
             hover: None,
@@ -414,6 +445,8 @@ impl RenderSide {
                 waypoints: &self.waypoints,
                 rows: &self.list_rows,
                 in_dimension: WaypointFilter::count_in(&self.waypoints, dim),
+                players: self.players.list(),
+                players_state: self.players.state(),
                 player_block: self.player_block,
                 dim,
                 hover,
@@ -456,7 +489,13 @@ impl RenderSide {
             let mut store = Shared::lock(&self.shared.waypoints);
             let name = &self.overlay_painter.drafts().name;
             for action in &self.actions {
-                ui.apply(*action, name, dim, &mut view, &mut store, WaypointSync::now());
+                if let MapAction::ToggleChosen(row) = *action {
+                    // a press is never dropped, so this one waits for the board
+                    let mut board = Shared::lock(&self.shared.players);
+                    ui.toggle_chosen(self.players.list().rows(), row, board.chosen_mut());
+                } else {
+                    ui.apply(*action, name, dim, &mut view, &mut store, WaypointSync::now());
+                }
             }
         }
         if closes {
@@ -514,6 +553,7 @@ impl RenderSide {
         self.drop_textures();
         self.explored_masks.clear();
         self.camera.reset();
+        self.players.reset();
         self.hover.reset();
         self.overlay_painter.reset_drafts();
         self.shared.typing.store(false, Ordering::Relaxed);
@@ -525,6 +565,8 @@ impl RenderSide {
         self.residency.release_all(&mut released);
         self.hud_textures.clear();
         self.overlay_textures.clear();
+        self.hud_faces = None;
+        self.overlay_faces = None;
         self.minimap_uploaded = false;
         self.composer.invalidate();
     }
@@ -541,8 +583,11 @@ impl RenderSide {
                 self.minimap_uploaded = true;
             }
         }
+        self.players.stage_atlas(&mut self.hud_faces, &mut self.hud.stage);
+        let own = self.players.own_head(pose.render_yaw_rad()).filter(|_| view.show_players != ShowPlayers::Off);
         let frame = MinimapFrame {
             display_width: display.0,
+            display_height: display.1,
             camera: pose,
             player_block: player.block(),
             radius_chunks: view.minimap_radius,
@@ -553,6 +598,7 @@ impl RenderSide {
             dim: player.dim,
             show_coordinates: view.show_coordinates,
             angle: Self::angle(self.rotate_minimap, pose),
+            own_head: own.is_some(),
         };
         let mut draw = std::mem::take(&mut self.hud.draw);
         self.minimap.paint(&frame, &mut draw);
@@ -565,6 +611,7 @@ impl RenderSide {
         let shown = Shared::lock(&self.shared.ui).waypoints_shown();
         let waypoints: &[Waypoint] = if shown { &self.waypoints } else { &[] };
         self.waypoint_painter.paint_minimap(&frame, disc, waypoints, &mut draw);
+        self.player_painter.paint_minimap(&frame, disc, self.players.drawn(), own, &mut draw);
         if self.north_minimap {
             NorthPainter::paint_minimap(&mut draw, disc, north_size, frame.angle, &self.north_letter);
         }
@@ -650,6 +697,8 @@ impl RenderSide {
             self.residency.release_idle(&mut released);
             self.overlay.stage.ops.extend_from_slice(&released);
         }
+        self.players.stage_atlas(&mut self.overlay_faces, &mut self.overlay.stage);
+        let own = self.players.own_head(pose.render_yaw_rad()).filter(|_| view.show_players != ShowPlayers::Off);
         let frame = WorldMapFrame {
             display,
             centre,
@@ -662,6 +711,7 @@ impl RenderSide {
             dim: player.dim,
             angle,
             regions: &self.regions,
+            own_head: own.is_some(),
         };
         let mut draw = std::mem::take(&mut self.overlay.draw);
         WorldMapPainter::paint(&frame, &mut draw);
@@ -677,6 +727,7 @@ impl RenderSide {
         let shown = Shared::lock(&self.shared.ui).waypoints_shown();
         let waypoints: &[Waypoint] = if shown { &self.waypoints } else { &[] };
         self.waypoint_painter.paint_world_map(&frame, waypoints, &mut draw);
+        self.player_painter.paint_world_map(&frame, self.players.drawn(), own, &mut draw);
         Self::badge_for(&self.layers, layer, (display.0 * 0.5, Self::BADGE_INSET), self.text_size, &mut draw);
         if self.north_world_map {
             NorthPainter::paint_world_map(&mut draw, display, self.text_size, angle, &self.north_letter);

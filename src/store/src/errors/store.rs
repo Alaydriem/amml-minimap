@@ -18,6 +18,12 @@ pub enum StoreError {
     Json(#[from] serde_json::Error),
     #[error("not a waypoints file: it needs a version and a waypoints list")]
     NotWaypointFile,
+    #[error("not a players file: it needs a version and a players list")]
+    NotPlayerFile,
+    #[error("players.json has entries that are left out and could not be copied: {0}")]
+    PlayerFileNotCopied(Box<StoreError>),
+    #[error("the players file is over {0} bytes")]
+    PlayerFileTooBig(u64),
     #[error("a biome name is empty or longer than {0} bytes")]
     BadBiomeName(usize),
     #[error("a biome key file names {0} biomes, more than a table holds")]

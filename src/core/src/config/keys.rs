@@ -11,6 +11,7 @@ pub struct KeysConfig {
     pub add_waypoint: String,
     pub toggle_cave: String,
     pub toggle_coordinates: String,
+    pub cycle_players: String,
 }
 
 impl Default for KeysConfig {
@@ -23,6 +24,7 @@ impl Default for KeysConfig {
             add_waypoint: "N".to_string(),
             toggle_cave: "F3+K".to_string(),
             toggle_coordinates: "Ctrl+K".to_string(),
+            cycle_players: "F3+H".to_string(),
         }
     }
 }

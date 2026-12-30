@@ -11,6 +11,8 @@ pub struct KeyGate {
     pub can_zoom_out: bool,
     // waypoints are on in the settings
     pub waypoints: bool,
+    // there are faces to show other players with
+    pub players: bool,
 }
 
 impl KeyGate {
@@ -23,6 +25,7 @@ impl KeyGate {
                 KeybindAction::ZoomIn => !self.world_map_open && self.can_zoom_in,
                 KeybindAction::ZoomOut => !self.world_map_open && self.can_zoom_out,
                 KeybindAction::AddWaypoint => !self.world_map_open && self.waypoints,
+                KeybindAction::CyclePlayers => self.players,
                 KeybindAction::ToggleWorldMap
                 | KeybindAction::ToggleMinimap
                 | KeybindAction::ToggleCave

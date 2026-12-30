@@ -114,6 +114,7 @@ impl BindMatcher {
             KeybindAction::AddWaypoint => &keys.add_waypoint,
             KeybindAction::ToggleCave => &keys.toggle_cave,
             KeybindAction::ToggleCoordinates => &keys.toggle_coordinates,
+            KeybindAction::CyclePlayers => &keys.cycle_players,
         }
     }
 }

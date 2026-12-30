@@ -4,6 +4,8 @@ mod block_names;
 mod column_colors;
 mod column_probe;
 mod cursor_clip;
+mod face_link;
 mod key_listener;
+mod roster_queue;
 mod world_identity_reader;
 mod world_tracker;

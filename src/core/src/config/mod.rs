@@ -7,6 +7,7 @@ pub mod keys;
 pub mod memory;
 pub mod merge;
 pub mod mini_map;
+pub mod players;
 pub mod shadow;
 pub mod smooth_camera;
 pub mod store;
@@ -23,6 +24,7 @@ pub use keys::KeysConfig;
 pub use memory::MemoryConfig;
 pub use merge::ConfigMerge;
 pub use mini_map::MiniMapConfig;
+pub use players::PlayersConfig;
 pub use shadow::ShadowConfig;
 pub use smooth_camera::SmoothCameraConfig;
 pub use store::StoreConfig;
@@ -48,6 +50,7 @@ pub struct Config {
     pub export: ExportConfig,
     pub cave_mode: CaveModeConfig,
     pub keys: KeysConfig,
+    pub players: PlayersConfig,
 }
 
 impl Default for Config {
@@ -66,6 +69,7 @@ impl Default for Config {
             export: ExportConfig::default(),
             cave_mode: CaveModeConfig::default(),
             keys: KeysConfig::default(),
+            players: PlayersConfig::default(),
         }
     }
 }

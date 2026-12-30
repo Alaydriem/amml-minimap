@@ -4,6 +4,7 @@ use crate::structs::view::CameraPose;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MinimapFrame {
     pub display_width: f32,
+    pub display_height: f32,
     pub camera: CameraPose,
     pub player_block: (i32, i32, i32),
     pub radius_chunks: i32,
@@ -17,4 +18,6 @@ pub struct MinimapFrame {
     pub show_coordinates: bool,
     // map turn in radians; 0 is north-up
     pub angle: f32,
+    // the player painter draws the own head, so the arrow is left out
+    pub own_head: bool,
 }

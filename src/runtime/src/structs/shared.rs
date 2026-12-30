@@ -4,6 +4,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
 use crossbeam_channel::{Receiver, Sender};
 use minimap_core::services::biome::{BiomeKeyTable, HoverBiomeCache};
 use minimap_core::services::memory::{ChunkStore, KnownEmptySet, TileStore};
+use minimap_core::services::players::PlayerBoard;
 use minimap_core::services::ui::MapUi;
 use minimap_core::services::waypoints::WaypointStore;
 use minimap_core::structs::bake::BakeSettings;
@@ -45,6 +46,10 @@ pub struct Shared {
     pub layer: AtomicI32,
     // a world map text field had the keyboard at the end of the last overlay pass; written by the render thread
     pub typing: AtomicBool,
+    // there are faces to show other players with
+    pub players_ready: AtomicBool,
+    // changed by the game thread, copied by the render thread; no other lock is taken while it is held
+    pub players: Mutex<PlayerBoard>,
     pub bake_timing: BakeTiming,
 }
 
@@ -80,6 +85,8 @@ impl Shared {
             view_export: Mutex::new(None),
             layer: AtomicI32::new(0),
             typing: AtomicBool::new(false),
+            players_ready: AtomicBool::new(false),
+            players: Mutex::new(PlayerBoard::new()),
             bake_timing: BakeTiming::default(),
         }
     }

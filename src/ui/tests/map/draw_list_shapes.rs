@@ -39,6 +39,23 @@ fn an_image_whose_texture_the_layer_does_not_hold_is_left_out() {
 }
 
 #[test]
+fn a_player_painter_fade_reaches_the_image() {
+    let mut list = DrawList::new();
+    list.push(DrawCommand::ImageFaded {
+        tex: 3,
+        p0: (10.0, 10.0),
+        p1: (26.0, 26.0),
+        uv0: (0.0, 0.0),
+        uv1: (1.0, 1.0),
+        alpha: 127,
+    });
+
+    let mesh = only_textured(&list, &[3]);
+
+    assert!(mesh.vertices.iter().all(|v| v.color.a() == 127), "{:?}", mesh.vertices);
+}
+
+#[test]
 fn an_image_disc_stays_inside_its_circle() {
     let mut list = DrawList::new();
     list.push(DrawCommand::ImageDisc {

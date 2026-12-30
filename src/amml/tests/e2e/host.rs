@@ -8,7 +8,7 @@ use amm_core::structs::frame::LayerKind;
 use amm_ffi::api::ManagerTables;
 use amm_ffi::host::{amm_host_create, amm_host_destroy, amm_host_frame, amm_host_key, amm_host_pointer, amm_host_tick};
 use amm_ffi::services::HostCell;
-use amm_ffi::types::{AmmHostFrame, AmmHostFrameInput, AmmHostLayer};
+use amm_ffi::types::{AmmHostFrame, AmmHostFrameInput, AmmHostLayer, AmmHostPointerKind};
 use amml_api::amml_abi::{AmmlDirKind, KeyInput, ProviderGone, ProviderReady};
 use amml_api::testing::FakeGame;
 use amml_api::{Area, HookOrder, Listener};
@@ -105,6 +105,25 @@ impl Host {
         self.tick();
     }
 
+    // the mod's side of the fake loader
+    pub fn loader(&self) -> &FakeGame {
+        &self._loader
+    }
+
+    // the manager's data folder of this test
+    pub fn data_dir(&self) -> PathBuf {
+        self.dir.path().join("data")
+    }
+
+    // a key pressed with F3 held, through the manager's router; no tick
+    pub fn f3_chord(&mut self, vk: u32) {
+        const F3: u32 = 0x72;
+        for (key, down) in [(F3, true), (vk, true), (vk, false), (F3, false)] {
+            self.now_ms += 1;
+            amm_host_key(key, down, false, 0, self.now_ms);
+        }
+    }
+
     // the manager's tick, then minimap's, with the player in the overworld holding the mouse
     pub fn tick(&mut self) -> ScanPlan {
         self.now_ms += 50;
@@ -120,6 +139,11 @@ impl Host {
     pub fn pointer_move(&mut self, x: f32, y: f32) {
         const MOVE: u8 = 0;
         amm_host_pointer(MOVE, x, y, 0, false, 0.0);
+    }
+
+    // the left button, at a point of the screen
+    pub fn pointer_button(&mut self, x: f32, y: f32, down: bool) {
+        amm_host_pointer(AmmHostPointerKind::Button as u8, x, y, 0, down, 0.0);
     }
 
     // the mod index and whether it is the Overlay layer, of the layer the manager routes presses to now

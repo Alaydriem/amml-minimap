@@ -56,6 +56,11 @@ impl DrawListShapes {
                     let uv = Rect::from_min_max(pos2(uv0.0, uv0.1), pos2(uv1.0, uv1.1));
                     painter.image(id, Rect::from_two_pos(at(p0), at(p1)), uv, Color32::WHITE);
                 }
+                DrawCommand::ImageFaded { tex, p0, p1, uv0, uv1, alpha } => {
+                    let Some(id) = textures.id(tex) else { continue };
+                    let uv = Rect::from_min_max(pos2(uv0.0, uv0.1), pos2(uv1.0, uv1.1));
+                    painter.image(id, Rect::from_two_pos(at(p0), at(p1)), uv, Color32::from_white_alpha(alpha));
+                }
                 DrawCommand::ImageRotated { tex, centre, half, uv0, uv1, angle } => {
                     let Some(id) = textures.id(tex) else { continue };
                     painter.add(Self::turned(id, at(centre), (half.0 * scale, half.1 * scale), (uv0, uv1), angle));

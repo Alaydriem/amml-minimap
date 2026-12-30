@@ -111,6 +111,18 @@ impl SyntheticWorld {
         }
     }
 
+    // one game tick that leaves the terrain as it is
+    pub fn tick_without_probes(&mut self, runtime: &Runtime) {
+        let input = TickInput {
+            player: self.player,
+            foreground: true,
+            cursor_hidden: true,
+            mouse_grabbed: true,
+            ..TickInput::default()
+        };
+        runtime.tick(&input, &mut self.plan);
+    }
+
     // one game tick: probe up to the plan's limit, report the rest as not probed
     pub fn tick(&mut self, runtime: &Runtime) {
         let input = TickInput {

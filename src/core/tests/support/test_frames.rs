@@ -24,6 +24,7 @@ impl TestFrames {
             dim,
             angle,
             regions: &[],
+            own_head: false,
         }
     }
 
