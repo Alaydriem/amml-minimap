@@ -28,6 +28,7 @@ impl OverlayScenes {
             dim: 0,
             angle: 0.0,
             regions: &[],
+            own_head: false,
         }
     }
 

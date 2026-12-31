@@ -6,6 +6,7 @@ pub mod export;
 pub mod input;
 pub mod layer;
 pub mod light_direction;
+pub mod player;
 pub mod pos;
 pub mod rgba;
 pub mod settings;

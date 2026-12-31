@@ -1,8 +1,10 @@
 pub mod command;
 pub mod explored_chunks;
+pub mod head_size;
 pub mod list;
 pub mod map_layer;
 pub mod minimap_frame;
+pub mod own_head;
 pub mod residency_decision;
 pub mod sampler;
 pub mod text_align;
@@ -12,9 +14,11 @@ pub mod world_map_frame;
 
 pub use command::DrawCommand;
 pub use explored_chunks::ExploredChunks;
+pub use head_size::HeadSize;
 pub use list::DrawList;
 pub use map_layer::MapLayer;
 pub use minimap_frame::MinimapFrame;
+pub use own_head::OwnHead;
 pub use residency_decision::ResidencyDecision;
 pub use sampler::SamplerKind;
 pub use text_align::TextAlign;

@@ -7,6 +7,7 @@ mod draw;
 mod export;
 mod input;
 mod memory;
+mod players;
 mod scan;
 mod slime;
 mod telemetry;

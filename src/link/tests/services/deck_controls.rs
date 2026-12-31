@@ -8,6 +8,7 @@ use amml_api::testing::FakeGame;
 use minimap_core::config::Config;
 use minimap_core::structs::draw::{MapLayer, TextureGrant};
 use minimap_core::structs::input::KeybindAction;
+use minimap_core::structs::player::PlayersSource;
 use minimap_core::structs::view::{ControlFlags, PlayerSnapshot};
 use minimap_link::services::{KeyFeed, LinkPort, MinimapSession};
 use minimap_link::structs::Descriptor;
@@ -40,6 +41,7 @@ impl Deck {
         let grant = TextureGrant { bytes: 64 * 1024 * 1024, count: 1024 };
         let runtime = Arc::new(Runtime::new(config, paths, grant).unwrap());
         runtime.enter_world(&WorldIdentity::Local { world_dir: dir.path().join("world") }, 0).unwrap();
+        runtime.players_source(PlayersSource { reads: true, faces: true, own_actor: None });
         let session = MinimapSession::with_port(
             LinkPort::new(connection.link),
             Arc::clone(&runtime),
@@ -79,6 +81,13 @@ impl Deck {
         let id = Self::id(action).0;
         let last = FakeControlsTable::states().into_iter().rev().find(|update| update.id == id).expect("a state");
         (last.on, last.available)
+    }
+
+    // the text the control shows as the manager last heard it
+    fn text(action: KeybindAction) -> String {
+        let id = Self::id(action).0;
+        let last = FakeControlsTable::states().into_iter().rev().find(|update| update.id == id).expect("a state");
+        last.text
     }
 
     // what a key or a press can change: the view, the waypoints and the saved settings
@@ -127,7 +136,7 @@ fn the_controls_replace_the_buttons_of_the_keybinds() {
         .filter(|control| control.kind == ControlKind::Toggle as u32)
         .map(|control| control.id.as_str())
         .collect();
-    assert_eq!(toggles, ["toggle_world_map", "toggle_minimap", "toggle_cave", "toggle_coordinates"]);
+    assert_eq!(toggles, ["toggle_world_map", "toggle_minimap", "toggle_cave", "toggle_coordinates", "cycle_players"]);
     deck.session.shutdown();
 }
 
@@ -354,5 +363,46 @@ fn a_control_that_would_do_nothing_while_typing_on_the_world_map_is_unavailable(
         let usable = !matches!(action, KeybindAction::ZoomIn | KeybindAction::ZoomOut | KeybindAction::AddWaypoint);
         assert_eq!(Deck::shown(action).1, usable, "{} after typing", action.id());
     }
+    deck.session.shutdown();
+}
+
+#[test]
+fn the_players_button_shows_off_everyone_or_chosen() {
+    let mut deck = Deck::new();
+    let mut seen = vec![Deck::text(KeybindAction::CyclePlayers)];
+
+    for _ in 0..3 {
+        deck.press(KeybindAction::CyclePlayers);
+        seen.push(Deck::text(KeybindAction::CyclePlayers));
+    }
+
+    assert_eq!(seen, ["Off", "Everyone", "Chosen", "Off"]);
+    deck.session.shutdown();
+}
+
+#[test]
+fn the_players_button_is_on_when_not_off() {
+    let mut deck = Deck::new();
+    let mut seen = vec![Deck::shown(KeybindAction::CyclePlayers).0];
+
+    for _ in 0..3 {
+        deck.press(KeybindAction::CyclePlayers);
+        seen.push(Deck::shown(KeybindAction::CyclePlayers).0);
+    }
+
+    assert_eq!(seen, [false, true, true, false]);
+    deck.session.shutdown();
+}
+
+#[test]
+fn the_players_button_is_not_available_without_faces() {
+    let mut deck = Deck::new();
+    deck.runtime.players_source(PlayersSource { reads: true, faces: false, own_actor: None });
+    deck.tick();
+
+    assert!(!Deck::shown(KeybindAction::CyclePlayers).1);
+    let before = deck.outcome();
+    deck.press(KeybindAction::CyclePlayers);
+    assert_eq!(deck.outcome(), before);
     deck.session.shutdown();
 }

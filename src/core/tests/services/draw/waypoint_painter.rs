@@ -11,6 +11,7 @@ const DISC: ((f32, f32), f32) = ((1000.0, 120.0), 100.0);
 fn minimap(angle: f32) -> MinimapFrame {
     MinimapFrame {
         display_width: 1200.0,
+        display_height: 800.0,
         camera: CameraPose { x: 0.5, z: 0.5, yaw: 0.0 },
         player_block: (0, 70, 0),
         radius_chunks: 5,
@@ -21,6 +22,7 @@ fn minimap(angle: f32) -> MinimapFrame {
         dim: 0,
         show_coordinates: true,
         angle,
+        own_head: false,
     }
 }
 
@@ -37,6 +39,7 @@ fn world_map(zoom: f32) -> WorldMapFrame<'static> {
         dim: 0,
         angle: 0.0,
         regions: &[],
+        own_head: false,
     }
 }
 

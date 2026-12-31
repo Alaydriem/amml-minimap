@@ -1,5 +1,6 @@
-use amm_client::control::{ControlKind, ControlSpec, ControlState};
+use amm_client::control::{ControlKind, ControlSpec, ControlState, ControlText};
 use minimap_core::structs::input::KeybindAction;
+use minimap_core::structs::player::ShowPlayers;
 use minimap_core::structs::view::ControlFlags;
 use minimap_runtime::structs::TickInput;
 
@@ -49,6 +50,12 @@ impl DeckControls {
             ControlKind::Toggle,
             include_str!("../../../amml/icons/controls/coordinates.svg"),
         ),
+        Self::spec(
+            "cycle_players",
+            "Players",
+            ControlKind::Toggle,
+            include_str!("../../../amml/icons/controls/players.svg"),
+        ),
     ];
 
     // what each control shows now, in the order of `SPECS`. A control is available when its keybind would act
@@ -62,10 +69,24 @@ impl DeckControls {
             KeybindAction::ToggleMinimap => flags.show_minimap,
             KeybindAction::ToggleCave => flags.cave,
             KeybindAction::ToggleCoordinates => flags.show_coordinates,
+            KeybindAction::CyclePlayers => flags.show_players != ShowPlayers::Off,
             KeybindAction::ZoomIn | KeybindAction::ZoomOut | KeybindAction::AddWaypoint => false,
         };
+        let text = match action {
+            KeybindAction::CyclePlayers => Self::players_text(flags.show_players),
+            _ => ControlText::EMPTY,
+        };
         let available = flags.active && input.player.present && flags.gate.would_act(action, input.mouse_grabbed);
-        ControlState { on, available, ..ControlState::new() }
+        ControlState { on, text, available }
+    }
+
+    fn players_text(players: ShowPlayers) -> ControlText {
+        let text = match players {
+            ShowPlayers::Off => "Off",
+            ShowPlayers::Everyone => "Everyone",
+            ShowPlayers::Chosen => "Chosen",
+        };
+        ControlText::new(format_args!("{text}"))
     }
 
     const fn spec(id: &'static str, label: &'static str, kind: ControlKind, icon: &'static str) -> ControlSpec {

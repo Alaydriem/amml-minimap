@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use minimap_core::structs::player::ChosenPlayer;
 use minimap_core::structs::pos::RegionPos;
 use minimap_core::structs::waypoint::Waypoint;
 
@@ -22,6 +23,10 @@ pub enum StoreCommand {
     // answered by `StoreEvent::WaypointsLoaded` with the same path
     LoadWaypoints { path: PathBuf },
     WriteWaypoints { path: PathBuf, waypoints: Vec<Waypoint> },
+    // answered by `StoreEvent::PlayersLoaded`, or `StoreEvent::PlayersLoadFailed`, with the same path
+    LoadPlayers { path: PathBuf },
+    // answered by `StoreEvent::PlayersNotCopied` when the file is not replaced
+    WritePlayers { path: PathBuf, players: Vec<ChosenPlayer> },
     // answered by `StoreEvent::RegionList`; empty without a disk cache
     ListRegions { dim: i32 },
 }

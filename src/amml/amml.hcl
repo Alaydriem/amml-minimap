@@ -108,6 +108,24 @@ uses {
       required = true
     }
   }
+  feature "players" {
+    event "network.player_list" {
+      version  = 1
+      required = false
+    }
+    event "world.join_started" {
+      version  = 2
+      required = false
+    }
+    area "actor.locator_bar" {
+      version  = 1
+      required = false
+    }
+    area "actor.unique_id" {
+      version  = 1
+      required = false
+    }
+  }
 }
 
 listing {

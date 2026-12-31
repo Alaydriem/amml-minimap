@@ -912,3 +912,508 @@ fn a_keybind_closes_the_map_again_once_the_search_lets_go_of_the_keyboard() {
     assert!(!runtime.view_flags().world_map_open);
     runtime.shutdown();
 }
+
+mod players {
+    use minimap_core::services::players::FaceBook;
+    use minimap_core::structs::Rgba;
+    use minimap_core::structs::player::{FaceAnswer, PlayerMark, PlayersSource, RosterChange, ShowPlayers};
+
+    use super::*;
+
+    fn mark(actor: i64, x: f32) -> PlayerMark {
+        PlayerMark { actor, x, z: 8.5, dim: 0, colour: [255, 0, 0, 255], live: true }
+    }
+
+    // the own player and one other, with the maps ticked once so that both faces have a place
+    fn show(world: &mut SyntheticWorld, runtime: &Runtime) {
+        runtime.players_source(PlayersSource { reads: true, faces: true, own_actor: Some(1) });
+        runtime.player_marks(&[mark(2, 20.0)]);
+        world.tick_without_probes(runtime);
+    }
+
+    fn face(runtime: &Runtime, actor: i64, revision: u64) {
+        runtime.face(actor, FaceAnswer::Face { revision, pixels: &[200; 4096] });
+    }
+
+    // the atlas uploads of the next frame
+    fn uploads(world: &mut SyntheticWorld, runtime: &Runtime) -> usize {
+        world.draw(runtime);
+        let ops = world.frame.textures.iter();
+        ops.filter(|op| matches!(op, TextureOp::Upload { tex: FaceBook::TEXTURE, .. })).count()
+    }
+
+    fn faces_drawn(world: &SyntheticWorld) -> usize {
+        let commands = world.frame.draw.commands.iter();
+        commands.filter(|c| matches!(c, DrawCommand::Image { tex: FaceBook::TEXTURE, .. })).count()
+    }
+
+    fn commands(world: &mut SyntheticWorld, runtime: &Runtime) -> Vec<DrawCommand> {
+        world.draw(runtime);
+        world.frame.draw.commands.clone()
+    }
+
+    fn set_show(world: &SyntheticWorld, runtime: &Runtime, value: i32) {
+        let mut config = world.config.clone();
+        config.players.show = value;
+        runtime.apply_settings(config);
+    }
+
+    fn toggle_map(runtime: &Runtime) {
+        let action = KeybindAction::ToggleWorldMap;
+        runtime.keybind(KeybindInput { action, phase: KeyPhase::Pressed, mouse_grabbed: true });
+    }
+
+    // the side of the first face drawn in the next frame
+    fn face_side(world: &mut SyntheticWorld, runtime: &Runtime) -> f32 {
+        let side = commands(world, runtime).iter().find_map(|c| match c {
+            DrawCommand::Image { tex: FaceBook::TEXTURE, p0, p1, .. } => Some(p1.0 - p0.0),
+            _ => None,
+        });
+        side.expect("a face")
+    }
+
+    #[test]
+    fn the_north_badge_is_drawn_above_the_heads() {
+        let mut world = SyntheticWorld::new();
+        world.config.players.show = 1;
+        world.config.mini_map.show_north = true;
+        let runtime = world.runtime();
+        show(&mut world, &runtime);
+        face(&runtime, 1, 1);
+        face(&runtime, 2, 1);
+
+        let drawn = commands(&mut world, &runtime);
+
+        let head = |c: &DrawCommand| matches!(c, DrawCommand::Image { tex: FaceBook::TEXTURE, .. });
+        let last_head = drawn.iter().rposition(head).expect("a head");
+        let north = world.frame.draw.commands.iter().position(
+            |c| matches!(c, DrawCommand::Text { start, len, .. } if world.frame.draw.text_of(*start, *len) == "N"),
+        );
+        assert!(north.expect("the N") > last_head);
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn a_new_head_size_shows_on_the_next_frame() {
+        let mut world = SyntheticWorld::new();
+        world.config.players.show = 1;
+        world.config.players.head_scale = 1.0;
+        let runtime = world.runtime();
+        show(&mut world, &runtime);
+        face(&runtime, 1, 1);
+        face(&runtime, 2, 1);
+        for map_open in [false, true] {
+            if map_open {
+                toggle_map(&runtime);
+            }
+            runtime.apply_settings(world.config.clone());
+            let before = face_side(&mut world, &runtime);
+            let mut config = world.config.clone();
+            config.players.head_scale = 2.0;
+            runtime.apply_settings(config);
+            assert_eq!(face_side(&mut world, &runtime), before * 2.0, "world map {map_open}");
+        }
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn the_atlas_is_uploaded_once_for_each_change_and_layer() {
+        let mut world = SyntheticWorld::new();
+        world.config.players.show = 1;
+        let runtime = world.runtime();
+        show(&mut world, &runtime);
+        assert_eq!(uploads(&mut world, &runtime), 0);
+
+        face(&runtime, 1, 1);
+        face(&runtime, 2, 1);
+        assert_eq!(uploads(&mut world, &runtime), 1);
+        assert_eq!(faces_drawn(&world), 2);
+        assert_eq!(uploads(&mut world, &runtime), 0);
+        runtime.face(2, FaceAnswer::Unchanged);
+        assert_eq!(uploads(&mut world, &runtime), 0);
+        face(&runtime, 2, 2);
+        assert_eq!(uploads(&mut world, &runtime), 1);
+
+        toggle_map(&runtime);
+        assert_eq!(uploads(&mut world, &runtime), 1);
+        assert!(world.frame.map_open());
+        assert_eq!(faces_drawn(&world), 2);
+        assert_eq!(uploads(&mut world, &runtime), 0);
+
+        toggle_map(&runtime);
+        assert_eq!(uploads(&mut world, &runtime), 0);
+        assert_eq!(faces_drawn(&world), 2);
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn the_face_atlas_of_each_layer_is_counted() {
+        let mut world = SyntheticWorld::new();
+        world.config.players.show = 1;
+        let runtime = world.runtime();
+        show(&mut world, &runtime);
+        world.draw(&runtime);
+        let without = runtime.stats();
+
+        face(&runtime, 1, 1);
+        face(&runtime, 2, 1);
+        world.draw(&runtime);
+        let corner = runtime.stats();
+        toggle_map(&runtime);
+        world.draw(&runtime);
+        let both = runtime.stats();
+
+        assert_eq!(corner.gpu_textures, without.gpu_textures + 1);
+        assert_eq!(both.gpu_textures, without.gpu_textures + 2);
+        // two atlases of 512 x 256 RGBA make one MiB
+        assert_eq!(both.gpu_texture_mb, without.gpu_texture_mb + 1);
+        runtime.textures_lost();
+        assert_eq!(runtime.stats().gpu_textures, 0);
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn lost_textures_upload_the_atlas_again() {
+        let mut world = SyntheticWorld::new();
+        world.config.players.show = 1;
+        let runtime = world.runtime();
+        show(&mut world, &runtime);
+        face(&runtime, 1, 1);
+        assert_eq!(uploads(&mut world, &runtime), 1);
+
+        runtime.textures_lost();
+        assert_eq!(uploads(&mut world, &runtime), 1);
+        world.hud.replace_context();
+        assert_eq!(uploads(&mut world, &runtime), 1);
+        assert_eq!(uploads(&mut world, &runtime), 0);
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn the_arrow_stays_until_the_own_face_is_copied() {
+        let mut world = SyntheticWorld::new();
+        world.config.players.show = 1;
+        let runtime = world.runtime();
+        world.tick_without_probes(&runtime);
+        let arrow = commands(&mut world, &runtime);
+        runtime.players_source(PlayersSource { reads: true, faces: true, own_actor: Some(1) });
+        world.tick_without_probes(&runtime);
+
+        assert_eq!(commands(&mut world, &runtime), arrow);
+
+        face(&runtime, 1, 1);
+        assert_ne!(commands(&mut world, &runtime), arrow);
+        assert_eq!(faces_drawn(&world), 1);
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn the_map_with_players_off_draws_what_it_drew_before() {
+        for map_open in [false, true] {
+            let mut world = SyntheticWorld::new();
+            let runtime = world.runtime();
+            if map_open {
+                toggle_map(&runtime);
+            }
+            world.tick_without_probes(&runtime);
+            world.draw(&runtime);
+            let before = commands(&mut world, &runtime);
+            set_show(&world, &runtime, 1);
+            show(&mut world, &runtime);
+            face(&runtime, 1, 1);
+            face(&runtime, 2, 1);
+            assert_ne!(commands(&mut world, &runtime), before);
+
+            set_show(&world, &runtime, 0);
+            show(&mut world, &runtime);
+            runtime.textures_lost();
+
+            assert_eq!(uploads(&mut world, &runtime), 0);
+            assert_eq!(world.frame.map_open(), map_open);
+            assert_eq!(world.frame.draw.commands, before, "map open: {map_open}");
+            runtime.shutdown();
+        }
+    }
+
+    // from the centre of the own head to the tip of its pointer
+    fn pointer(world: &SyntheticWorld) -> (f32, f32) {
+        let fill = Rgba::new(0x11, 0x22, 0x33, 0xFF).packed();
+        let commands = &world.frame.draw.commands;
+        let head = commands.iter().find_map(|c| match c {
+            DrawCommand::Image { tex: FaceBook::TEXTURE, p0, p1, .. } => {
+                Some(((p0.0 + p1.0) * 0.5, (p0.1 + p1.1) * 0.5))
+            }
+            _ => None,
+        });
+        let tip = commands.iter().find_map(|c| match c {
+            DrawCommand::TriangleFilled { a, colour, .. } if *colour == fill => Some(*a),
+            _ => None,
+        });
+        let (head, tip) = (head.expect("the own head"), tip.expect("its pointer"));
+        (tip.0 - head.0, tip.1 - head.1)
+    }
+
+    #[test]
+    fn the_own_head_points_where_the_camera_faces_on_both_maps() {
+        for map_open in [false, true] {
+            let mut world = SyntheticWorld::new();
+            world.config.players.show = 1;
+            world.config.mini_map.rotate_with_player = false;
+            world.config.world_map.rotate_with_player = false;
+            world.config.mini_map.player_arrow_fill_color = 0x1122_33FF;
+            let runtime = world.runtime();
+            if map_open {
+                toggle_map(&runtime);
+            }
+            // yaw -90 faces east, and yaw 0 faces south
+            world.player.yaw = -90.0;
+            show(&mut world, &runtime);
+            face(&runtime, 1, 1);
+            world.draw(&runtime);
+
+            let east = pointer(&world);
+            assert!(east.0 > 9.5 && east.1.abs() < 0.1, "map open {map_open}: {east:?}");
+
+            world.player.yaw = 0.0;
+            world.tick_without_probes(&runtime);
+            for _ in 0..200 {
+                world.draw(&runtime);
+            }
+
+            assert_eq!(world.frame.map_open(), map_open);
+            let south = pointer(&world);
+            assert!(south.1 > 9.5 && south.0.abs() < 0.1, "map open {map_open}: {south:?}");
+            runtime.shutdown();
+        }
+    }
+
+    fn uuid(actor: i64) -> [u8; 16] {
+        let mut uuid = [0; 16];
+        uuid[..8].copy_from_slice(&actor.to_le_bytes());
+        uuid
+    }
+
+    fn join(runtime: &Runtime, actor: i64, name: &str) {
+        let xuid = format!("x{actor}");
+        runtime.roster(RosterChange::Add { uuid: uuid(actor), actor, name: name.to_owned(), xuid });
+    }
+
+    fn frames(world: &mut SyntheticWorld, runtime: &Runtime, count: usize) {
+        for _ in 0..count {
+            world.tick_without_probes(runtime);
+            frame(world, runtime, CENTRE, false, false);
+        }
+    }
+
+    // the world map open with faces ready, Alex and Riley online and the player list open
+    fn listed(world: &mut SyntheticWorld, show: i32) -> Runtime {
+        world.config.players.show = show;
+        let runtime = world.runtime();
+        runtime.players_source(PlayersSource { reads: true, faces: true, own_actor: Some(1) });
+        join(&runtime, 2, "Alex");
+        join(&runtime, 3, "Riley");
+        world.tick_without_probes(&runtime);
+        open_world_map(world, &runtime);
+        click_text(world, &runtime, "Players");
+        frames(world, &runtime, 3);
+        runtime
+    }
+
+    // the switch of the row that shows `name`: at the right edge of the list's card, level with the name
+    fn switch_of(world: &SyntheticWorld, name: &str) -> (f32, f32) {
+        (text_at(world, "\u{e8bb}").0 - 10.0, text_at(world, name).1)
+    }
+
+    #[test]
+    fn a_row_switch_works_in_every_mode() {
+        for show in [0, 1, 2] {
+            let mut world = SyntheticWorld::new();
+            let runtime = listed(&mut world, show);
+            assert!(draws_text(&world.frame, "0 of 2"), "{:?}", texts(&world.frame));
+
+            let at = switch_of(&world, "Riley");
+            frame(&mut world, &runtime, at, false, false);
+            click(&mut world, &runtime, at, false);
+            frames(&mut world, &runtime, 3);
+
+            assert!(draws_text(&world.frame, "1 of 2"), "show {show}: {:?}", texts(&world.frame));
+            assert!(text_at(&world, "Riley").1 < text_at(&world, "Alex").1, "the chosen player comes first");
+            runtime.shutdown();
+        }
+    }
+
+    #[test]
+    fn a_row_switch_picks_nobody_else_when_the_rows_move_during_the_press() {
+        let mut world = SyntheticWorld::new();
+        let runtime = listed(&mut world, 2);
+        let at = switch_of(&world, "Alex");
+        frame(&mut world, &runtime, at, false, false);
+        frame(&mut world, &runtime, at, true, false);
+
+        // Riley moves up to the place of Alex
+        runtime.roster(RosterChange::Remove { uuid: uuid(2) });
+        frame(&mut world, &runtime, at, false, false);
+        frames(&mut world, &runtime, 3);
+
+        assert!(draws_text(&world.frame, "0 of 1"), "{:?}", texts(&world.frame));
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn m_typed_in_the_search_does_not_close_the_map() {
+        let mut world = SyntheticWorld::new();
+        let runtime = listed(&mut world, 1);
+        click_text(&mut world, &runtime, "Search players");
+        type_text(&mut world, &runtime, "m");
+
+        let toggled = bind(&runtime, KeybindAction::ToggleWorldMap, false);
+        let players = bind(&runtime, KeybindAction::CyclePlayers, false);
+
+        assert!(runtime.view_flags().world_map_open, "the typed M does not close the map");
+        assert_eq!(toggled, KeyResult::default());
+        assert!(!players.players_changed);
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn a_choice_on_the_card_is_saved_once() {
+        let mut world = SyntheticWorld::new();
+        let runtime = listed(&mut world, 0);
+        let mut out = Vec::new();
+        runtime.take_setting_writes(&mut out);
+        out.clear();
+
+        click_text(&mut world, &runtime, "Everyone");
+        frames(&mut world, &runtime, 2);
+        runtime.take_setting_writes(&mut out);
+
+        assert_eq!(out, [SettingWrite { path: "players.show", value: SettingValue::Int(1) }]);
+        out.clear();
+        frames(&mut world, &runtime, 2);
+        runtime.take_setting_writes(&mut out);
+        assert!(out.is_empty(), "{out:?}");
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn a_change_of_show_players_on_the_card_says_nothing() {
+        let mut world = SyntheticWorld::new();
+        let runtime = listed(&mut world, 0);
+
+        for (choice, words) in [
+            ("Everyone", "Show players: Everyone"),
+            ("Chosen", "Show players: Only chosen"),
+            ("Off", "Show players: Off"),
+        ] {
+            click_text(&mut world, &runtime, choice);
+            frames(&mut world, &runtime, 2);
+            assert!(!draws_text(&world.frame, words), "{words}");
+        }
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn a_players_setting_from_the_manager_is_not_written_back() {
+        let mut world = SyntheticWorld::new();
+        let runtime = world.runtime();
+        world.tick_without_probes(&runtime);
+        let mut out = Vec::new();
+        runtime.take_setting_writes(&mut out);
+        out.clear();
+
+        set_show(&world, &runtime, 2);
+        world.tick_without_probes(&runtime);
+        runtime.take_setting_writes(&mut out);
+
+        assert!(out.is_empty(), "{out:?}");
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn the_open_list_shows_faces_with_the_setting_off() {
+        let mut world = SyntheticWorld::new();
+        let runtime = listed(&mut world, 0);
+        let mut asked: Vec<i64> = world.plan.face_requests.iter().map(|request| request.actor).collect();
+        asked.sort_unstable();
+        assert_eq!(asked, [2, 3]);
+
+        face(&runtime, 2, 1);
+        assert_eq!(uploads(&mut world, &runtime), 1);
+        frames(&mut world, &runtime, 2);
+
+        let level = text_at(&world, "Alex").1;
+        let in_row = world
+            .frame
+            .mesh
+            .textured()
+            .any(|mesh| mesh.vertices.iter().all(|v| v.pos.x < 320.0 && (v.pos.y - level).abs() <= 14.0));
+        assert!(in_row, "no face in the row of Alex");
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn a_closed_list_or_map_asks_for_no_faces_of_its_rows() {
+        let mut world = SyntheticWorld::new();
+        let runtime = listed(&mut world, 0);
+        toggle_map(&runtime);
+        frames(&mut world, &runtime, 2);
+        let map_closed = world.plan.face_requests.len();
+
+        toggle_map(&runtime);
+        frames(&mut world, &runtime, 3);
+        let reopened = world.plan.face_requests.len();
+        click_text(&mut world, &runtime, "\u{e8bb}");
+        frames(&mut world, &runtime, 2);
+
+        assert_eq!((map_closed, reopened, world.plan.face_requests.len()), (0, 2, 0));
+        runtime.shutdown();
+    }
+
+    // a click on the card or a switch that no game tick has seen yet, then a change of another setting
+    fn click_then_change_another(world: &mut SyntheticWorld, runtime: &Runtime, text: &str) -> Vec<SettingWrite> {
+        let mut out = Vec::new();
+        runtime.take_setting_writes(&mut out);
+        click_text(world, runtime, text);
+        let mut config = world.config.clone();
+        config.players.head_scale = 1.5;
+        runtime.apply_settings(config);
+        world.tick_without_probes(runtime);
+        out.clear();
+        runtime.take_setting_writes(&mut out);
+        out
+    }
+
+    #[test]
+    fn a_change_of_another_setting_keeps_a_click_that_waits_for_the_tick() {
+        let cases = [
+            ("Everyone", SettingWrite { path: "players.show", value: SettingValue::Int(1) }),
+            ("Chunk grid", SettingWrite { path: "world_map.show_chunk_grid", value: SettingValue::Bool(true) }),
+            ("Slime chunks", SettingWrite { path: "world_map.show_slime_chunks", value: SettingValue::Bool(true) }),
+        ];
+        for (text, write) in cases {
+            let mut world = SyntheticWorld::new();
+            let runtime = listed(&mut world, 0);
+
+            assert_eq!(click_then_change_another(&mut world, &runtime, text), [write], "{text}");
+            runtime.shutdown();
+        }
+    }
+
+    #[test]
+    fn a_later_change_in_the_panel_wins_over_a_click() {
+        let mut world = SyntheticWorld::new();
+        let runtime = listed(&mut world, 0);
+        let mut out = Vec::new();
+        click_text(&mut world, &runtime, "Everyone");
+        runtime.take_setting_writes(&mut out);
+        out.clear();
+
+        set_show(&world, &runtime, 2);
+        world.tick_without_probes(&runtime);
+        runtime.take_setting_writes(&mut out);
+
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(runtime.control_flags().show_players, ShowPlayers::from_setting(2));
+        runtime.shutdown();
+    }
+}

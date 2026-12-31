@@ -6,6 +6,7 @@ use minimap_core::structs::view::CameraPose;
 fn frame(texture: Option<u32>) -> MinimapFrame {
     MinimapFrame {
         display_width: 1200.0,
+        display_height: 800.0,
         camera: CameraPose { x: 8.5, z: 8.5, yaw: 0.0 },
         player_block: (8, 70, 8),
         radius_chunks: 5,
@@ -16,6 +17,7 @@ fn frame(texture: Option<u32>) -> MinimapFrame {
         dim: 0,
         show_coordinates: true,
         angle: 0.0,
+        own_head: false,
     }
 }
 
@@ -169,6 +171,17 @@ fn turned_grid_lines_still_stay_inside_the_disc() {
             }
         }
     }
+}
+
+#[test]
+fn the_arrow_is_drawn_only_without_an_own_head() {
+    let triangles = |own_head| {
+        let mut draw = DrawList::new();
+        MinimapPainter::new(&sixth()).paint(&MinimapFrame { own_head, ..frame(None) }, &mut draw);
+        draw.commands.iter().filter(|c| matches!(c, DrawCommand::TriangleFilled { .. })).count()
+    };
+    assert_eq!(triangles(false), 2);
+    assert_eq!(triangles(true), 0);
 }
 
 // the disc at a sixth of the screen width, the size these geometry checks were measured at

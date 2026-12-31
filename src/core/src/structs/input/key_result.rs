@@ -9,4 +9,6 @@ pub struct KeyResult {
     pub toggle_cave: bool,
     // the coordinates were shown or hidden and are saved as a setting
     pub coordinates_changed: bool,
+    // the shown players changed and are saved as a setting
+    pub players_changed: bool,
 }

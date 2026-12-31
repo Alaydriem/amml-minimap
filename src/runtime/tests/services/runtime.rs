@@ -3,6 +3,7 @@ use minimap_core::structs::chunk::ColumnSample;
 use minimap_core::structs::draw::TextureGrant;
 use minimap_core::structs::draw::{DrawCommand, TextureOp};
 use minimap_core::structs::input::{KeyPhase, KeyResult, KeybindAction, KeybindInput};
+use minimap_core::structs::player::ShowPlayers;
 use minimap_core::structs::pos::ChunkPos;
 use minimap_core::structs::settings::{SettingValue, SettingWrite};
 use minimap_core::structs::view::ViewFlags;
@@ -402,4 +403,190 @@ fn the_tile_budget_follows_the_manager_grant() {
     assert_eq!(stats.gpu_texture_budget_mb, 240);
     assert_eq!(stats.gpu_texture_mb, 0);
     runtime.shutdown();
+}
+
+mod players {
+    use minimap_core::services::players::FaceBook;
+    use minimap_core::structs::player::{
+        ChosenPlayer, FaceAnswer, FaceRequest, PlayerKey, PlayerMark, PlayersSource, RosterChange,
+    };
+    use minimap_store::services::PlayerFile;
+
+    use super::*;
+
+    fn source() -> PlayersSource {
+        PlayersSource { reads: true, faces: true, own_actor: Some(1) }
+    }
+
+    fn mark(actor: i64, x: f32) -> PlayerMark {
+        PlayerMark { actor, x, z: 8.5, dim: 0, colour: [255, 0, 0, 255], live: true }
+    }
+
+    fn asked(world: &SyntheticWorld) -> Vec<i64> {
+        world.plan.face_requests.iter().map(|r| r.actor).collect()
+    }
+
+    fn faces_drawn(world: &SyntheticWorld) -> usize {
+        let commands = world.frame.draw.commands.iter();
+        commands.filter(|c| matches!(c, DrawCommand::Image { tex: FaceBook::TEXTURE, .. })).count()
+    }
+
+    #[test]
+    fn a_change_of_show_players_says_nothing() {
+        let mut world = SyntheticWorld::new();
+        let runtime = world.runtime();
+        runtime.players_source(source());
+        world.tick(&runtime);
+
+        bind(&runtime, KeybindAction::CyclePlayers, true);
+
+        assert_eq!(writes(&runtime), [SettingWrite { path: "players.show", value: SettingValue::Int(1) }]);
+        world.draw(&runtime);
+        assert!(!world.frame.mesh.draws_text("Show players: Everyone"));
+        for words in ["Show players: Only chosen", "Show players: Off"] {
+            bind(&runtime, KeybindAction::CyclePlayers, true);
+            world.draw(&runtime);
+            assert!(!world.frame.mesh.draws_text(words), "{words}");
+        }
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn a_change_in_the_manager_panel_changes_the_view_at_once() {
+        let world = SyntheticWorld::new();
+        let runtime = world.runtime();
+        runtime.players_source(source());
+        let mut config = world.config.clone();
+        config.players.show = 2;
+
+        runtime.apply_settings(config);
+
+        assert_eq!(runtime.control_flags().show_players, ShowPlayers::Chosen);
+        bind(&runtime, KeybindAction::CyclePlayers, true);
+        assert_eq!(writes(&runtime), [SettingWrite { path: "players.show", value: SettingValue::Int(0) }]);
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn nothing_is_asked_for_while_off() {
+        let mut world = SyntheticWorld::new();
+        let runtime = world.runtime();
+        runtime.players_source(source());
+        runtime.player_marks(&[mark(2, 12.0)]);
+
+        world.tick_without_probes(&runtime);
+
+        assert!(!world.plan.read_players);
+        assert!(world.plan.face_requests.is_empty());
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn nothing_is_asked_for_without_faces() {
+        let mut world = SyntheticWorld::new();
+        world.config.players.show = 1;
+        let runtime = world.runtime();
+        runtime.players_source(PlayersSource { faces: false, ..source() });
+        runtime.player_marks(&[mark(2, 12.0)]);
+
+        world.tick_without_probes(&runtime);
+        assert!(!world.plan.read_players);
+        assert!(world.plan.face_requests.is_empty());
+
+        runtime.players_source(source());
+        world.tick_without_probes(&runtime);
+        assert!(world.plan.read_players);
+        assert!(!world.plan.face_requests.is_empty());
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn the_own_face_is_asked_for_first() {
+        let mut world = SyntheticWorld::new();
+        world.config.players.show = 1;
+        let runtime = world.runtime();
+        runtime.players_source(source());
+        runtime.player_marks(&[mark(2, 400.0), mark(1, 8.0), mark(3, 20.0)]);
+
+        world.tick_without_probes(&runtime);
+
+        assert_eq!(asked(&world), [1, 3, 2]);
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn an_off_answer_for_the_own_face_stops_the_keybind_at_once() {
+        let mut world = SyntheticWorld::new();
+        world.config.players.show = 1;
+        let runtime = world.runtime();
+        runtime.players_source(source());
+        world.tick_without_probes(&runtime);
+
+        runtime.face(1, FaceAnswer::Off);
+        bind(&runtime, KeybindAction::CyclePlayers, true);
+
+        assert!(writes(&runtime).is_empty());
+        runtime.face(1, FaceAnswer::NoFace);
+        bind(&runtime, KeybindAction::CyclePlayers, true);
+        assert_eq!(writes(&runtime).len(), 1);
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn leaving_the_world_clears_marks_and_faces() {
+        let mut world = SyntheticWorld::new();
+        world.config.players.show = 1;
+        let runtime = world.runtime();
+        runtime.players_source(source());
+        runtime.player_marks(&[mark(2, 12.0)]);
+        world.tick_without_probes(&runtime);
+        for actor in [1, 2] {
+            runtime.face(actor, FaceAnswer::Face { revision: 1, pixels: &[200; 4096] });
+        }
+        world.draw(&runtime);
+        assert_eq!(faces_drawn(&world), 2);
+
+        runtime.leave_world();
+        runtime.enter_world(&world.identity(), 0).unwrap();
+        world.tick_without_probes(&runtime);
+        world.draw(&runtime);
+
+        assert_eq!(faces_drawn(&world), 0);
+        assert_eq!(world.plan.face_requests, [FaceRequest { actor: 1, revision: None }]);
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn a_list_that_came_before_the_world_was_entered_is_kept() {
+        let mut world = SyntheticWorld::new();
+        world.config.players.show = 2;
+        let chosen = ChosenPlayer { key: PlayerKey::Xuid("77".to_string()), name: "Alex".to_string() };
+        PlayerFile::save(&world.paths().data_dir.join(PlayerFile::NAME), &[chosen]).unwrap();
+        let runtime = Runtime::new(world.config.clone(), world.paths(), world.grant).unwrap();
+        for (actor, xuid) in [(5, "77"), (6, "88")] {
+            let uuid = [actor as u8; 16];
+            runtime.roster(RosterChange::Add { uuid, actor, name: xuid.to_string(), xuid: xuid.to_string() });
+        }
+
+        runtime.enter_world(&world.identity(), 0).unwrap();
+        runtime.players_source(source());
+        // the chosen players are read on the store thread
+        for _ in 0..2500 {
+            runtime.player_marks(&[mark(5, 12.0), mark(6, 14.0)]);
+            world.tick_without_probes(&runtime);
+            if asked(&world).contains(&5) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        // the order depends on when the file was read; the_own_face_is_asked_for_first has the order rule
+        let mut actors = asked(&world);
+        actors.sort_unstable();
+        assert_eq!(actors, [1, 5]);
+
+        runtime.roster(RosterChange::Clear);
+        world.tick_without_probes(&runtime);
+        assert_eq!(asked(&world), [1]);
+        runtime.shutdown();
+    }
 }

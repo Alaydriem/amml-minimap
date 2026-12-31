@@ -11,6 +11,7 @@ pub enum MinimapUiId {
     /// The cards and their layers.
     Tools,
     List,
+    Players,
     Hint,
     Menu,
     Dialog,
@@ -19,6 +20,12 @@ pub enum MinimapUiId {
     /// The text fields and the scroll area (egui keeps their cursor, focus and offset).
     Search,
     Rows,
+    PlayerSearch,
+    PlayerRows,
+    /// One row of the player list, with its player.
+    PlayerRow,
+    /// The switch between the players to show.
+    ShowPlayers,
     DialogName,
     /// One colour swatch in the dialog, with its index.
     Swatch,

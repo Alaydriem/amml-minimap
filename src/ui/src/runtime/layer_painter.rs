@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use egui::{Area, Context, Event, Key, LayerId, MouseWheelUnit, Order, Sense, pos2};
 use minimap_core::structs::draw::{DrawList, MapLayer};
 use minimap_core::structs::ui::{MapAction, UiFrame};
@@ -17,6 +19,8 @@ pub struct LayerPainter {
     // a text field had the keyboard at the end of the last pass; egui drops the focus on Escape before the
     // next pass runs, so the last pass's answer is the one that counts
     typing: bool,
+    // the player list's rows that the last pass drew; empty while the list is closed
+    player_rows: Range<usize>,
 }
 
 impl LayerPainter {
@@ -26,7 +30,13 @@ impl LayerPainter {
     // the wheel to a layer only while its egui wants the pointer, and egui does not count the Background layer
 
     pub fn new() -> Self {
-        Self { shapes: DrawListShapes::new(), drafts: UiDrafts::new(), actions: Vec::new(), typing: false }
+        Self {
+            shapes: DrawListShapes::new(),
+            drafts: UiDrafts::new(),
+            actions: Vec::new(),
+            typing: false,
+            player_rows: 0..0,
+        }
     }
 
     pub fn paint(
@@ -43,7 +53,10 @@ impl LayerPainter {
         if layer == MapLayer::Overlay && frame.panels {
             Self::map_area(ctx);
         }
-        MapScreen::show(ctx, frame, &mut self.drafts, &mut self.actions);
+        let player_rows = MapScreen::show(ctx, frame, textures, &mut self.drafts, &mut self.actions);
+        if layer == MapLayer::Overlay {
+            self.player_rows = player_rows;
+        }
         // a text field that had the keyboard keeps Escape and Ctrl+Z for itself
         if layer == MapLayer::Overlay && frame.panels && !self.typing {
             self.keys(ctx, frame);
@@ -109,6 +122,16 @@ impl LayerPainter {
         &self.drafts.search
     }
 
+    // the player list's search as typed
+    pub fn player_search(&self) -> &str {
+        &self.drafts.player_search
+    }
+
+    // the player list's rows that the last world map pass drew
+    pub fn player_rows(&self) -> Range<usize> {
+        self.player_rows.clone()
+    }
+
     // a text field had the keyboard at the end of the last pass
     pub fn typing(&self) -> bool {
         self.typing
@@ -122,6 +145,7 @@ impl LayerPainter {
     pub fn reset_drafts(&mut self) {
         self.drafts.clear();
         self.typing = false;
+        self.player_rows = 0..0;
     }
 }
 

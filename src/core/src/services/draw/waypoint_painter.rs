@@ -28,7 +28,7 @@ impl WaypointPainter {
     pub const ICON: f32 = 6.0;
     pub const ARROW_LENGTH: f32 = 10.0;
     const ARROW_HALF_WIDTH: f32 = 6.0;
-    const OUTLINE_WIDTH: f32 = 1.5;
+    pub(crate) const OUTLINE_WIDTH: f32 = 1.5;
     // a right click this many pixels past the icon still hits it
     const HIT_SLACK: f32 = 4.0;
     // an edge label's top is this far inside the arrow's base
@@ -43,7 +43,7 @@ impl WaypointPainter {
     const MAX_STACK: usize = 8;
     // a name that meets the N moves away from it in steps of this many text sizes
     const NORTH_STEP: f32 = 0.25;
-    const OUTLINE: Rgba = Rgba { r: 0, g: 0, b: 0, a: 255 };
+    pub(crate) const OUTLINE: Rgba = Rgba { r: 0, g: 0, b: 0, a: 255 };
     const TEXT: Rgba = Rgba { r: 255, g: 255, b: 255, a: 255 };
     const BAND: Rgba = Rgba { r: 0, g: 0, b: 0, a: 170 };
 
@@ -77,7 +77,7 @@ impl WaypointPainter {
         self.placed.clear();
         self.edge.clear();
         let (centre, radius) = disc;
-        let ws = self.unit(frame.font_size);
+        let ws = Self::unit(self.widget_scale, frame.font_size);
         let scale = radius / (frame.radius_chunks * 16) as f32;
         let turn = MapRotation::new(frame.angle, centre);
         let size = self.label_size(frame.font_size);
@@ -183,7 +183,7 @@ impl WaypointPainter {
         self.placed.clear();
         self.label_hits.clear();
         let (w, h) = frame.display;
-        let ws = self.unit(frame.font_size);
+        let ws = Self::unit(self.widget_scale, frame.font_size);
         let turn = MapRotation::new(frame.angle, (w * 0.5, h * 0.5));
         let margin = Self::ICON * ws;
         let size = self.label_size(frame.font_size);
@@ -209,7 +209,7 @@ impl WaypointPainter {
     pub fn hit(&self, frame: &WorldMapFrame<'_>, waypoints: &[Waypoint], at: (f32, f32)) -> Option<WaypointId> {
         let (w, h) = frame.display;
         let turn = MapRotation::new(frame.angle, (w * 0.5, h * 0.5));
-        let reach = (Self::ICON + Self::HIT_SLACK) * self.unit(frame.font_size);
+        let reach = (Self::ICON + Self::HIT_SLACK) * Self::unit(self.widget_scale, frame.font_size);
         waypoints
             .iter()
             .filter(|wp| wp.dim == frame.dim)
@@ -230,8 +230,8 @@ impl WaypointPainter {
     }
 
     // the pixel size of one unit of icon and arrow geometry
-    fn unit(&self, font_size: f32) -> f32 {
-        self.widget_scale * font_size / Self::BASE_FONT_SIZE
+    pub(crate) fn unit(widget_scale: f32, font_size: f32) -> f32 {
+        widget_scale * font_size / Self::BASE_FONT_SIZE
     }
 
     fn label_size(&self, font_size: f32) -> f32 {
@@ -276,25 +276,45 @@ impl WaypointPainter {
         draw.push(DrawCommand::TriangleFilled { a: top, b: bottom, c: left, colour });
     }
 
-    // dir is a unit screen vector from the centre toward the waypoint; the tip touches the rim
+    // dir is a unit screen vector from the centre toward the target; the tip touches the rim
     fn edge_arrow(draw: &mut DrawList, centre: (f32, f32), radius: f32, dir: (f32, f32), waypoint: &Waypoint, ws: f32) {
         let [r, g, b, a] = waypoint.colour;
+        Self::arrow(
+            draw,
+            centre,
+            dir,
+            (radius - Self::ARROW_LENGTH * ws, radius),
+            Self::ARROW_HALF_WIDTH * ws,
+            Self::OUTLINE_WIDTH * ws,
+            (Self::OUTLINE.packed(), Rgba::new(r, g, b, a).packed()),
+        );
+    }
+
+    // a triangle along `dir` from `centre`: `span` is how far its base and its tip are, `colours` is
+    // (outline, fill) and the outline is `pad` wider all round
+    pub(crate) fn arrow(
+        draw: &mut DrawList,
+        centre: (f32, f32),
+        dir: (f32, f32),
+        span: (f32, f32),
+        half: f32,
+        pad: f32,
+        colours: (u32, u32),
+    ) {
         let along =
             |d: f32, across: f32| (centre.0 + dir.0 * d - dir.1 * across, centre.1 + dir.1 * d + dir.0 * across);
-        let base = radius - Self::ARROW_LENGTH * ws;
-        let half = Self::ARROW_HALF_WIDTH * ws;
-        let pad = Self::OUTLINE_WIDTH * ws;
+        let (base, tip) = span;
         draw.push(DrawCommand::TriangleFilled {
-            a: along(radius + pad, 0.0),
+            a: along(tip + pad, 0.0),
             b: along(base - pad, -half - pad),
             c: along(base - pad, half + pad),
-            colour: Self::OUTLINE.packed(),
+            colour: colours.0,
         });
         draw.push(DrawCommand::TriangleFilled {
-            a: along(radius, 0.0),
+            a: along(tip, 0.0),
             b: along(base, -half),
             c: along(base, half),
-            colour: Rgba::new(r, g, b, a).packed(),
+            colour: colours.1,
         });
     }
 

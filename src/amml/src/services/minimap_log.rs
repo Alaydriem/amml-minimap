@@ -1,4 +1,5 @@
-use amml_api::Logger;
+use amml_api::{ApiError, Logger};
+use minimap_core::structs::player::PlayersState;
 
 use crate::types::ColorSource;
 
@@ -11,14 +12,31 @@ pub struct MinimapLog {
     chunks_logged: bool,
     biome_logged: bool,
     column_logged: bool,
+    // the `reads` and `faces` last logged
+    players: Option<(bool, bool)>,
+    players_lines: usize,
+    players_failed: bool,
+    list_full: bool,
 }
 
 impl MinimapLog {
     // the loaded chunk reads of one world after which `chunks read` is logged
     pub const CHUNKS_READ_LINE: u64 = 32;
+    // the most `players ready` lines of one world
+    pub const PLAYERS_LINES: usize = 8;
 
     pub fn new(log: Logger) -> Self {
-        Self { log, sources: 0, chunks_logged: false, biome_logged: false, column_logged: false }
+        Self {
+            log,
+            sources: 0,
+            chunks_logged: false,
+            biome_logged: false,
+            column_logged: false,
+            players: None,
+            players_lines: 0,
+            players_failed: false,
+            list_full: false,
+        }
     }
 
     pub fn logger(&self) -> Logger {
@@ -76,5 +94,41 @@ impl MinimapLog {
         }
         self.column_logged = true;
         self.log.info("minimap block change column", &[("x", &x.to_string()), ("z", &z.to_string())]);
+    }
+
+    // logged when either value changes, at most PLAYERS_LINES times in a world
+    pub fn players_ready(&mut self, state: PlayersState) {
+        let (reads, faces) = (state != PlayersState::NoGameRead, state == PlayersState::Ready);
+        if self.players == Some((reads, faces)) || self.players_lines >= Self::PLAYERS_LINES {
+            return;
+        }
+        self.players = Some((reads, faces));
+        self.players_lines += 1;
+        let flag = |value: bool| if value { "1" } else { "0" };
+        self.log.info("minimap players ready", &[("reads", flag(reads)), ("faces", flag(faces))]);
+    }
+
+    // the error is formatted only when it is logged
+    pub fn players_not_read(&mut self, error: &ApiError) {
+        if self.players_failed {
+            return;
+        }
+        self.players_failed = true;
+        self.log.warn("minimap players not read", &[("error", &error.to_string())]);
+    }
+
+    pub fn player_list_full(&mut self) {
+        if self.list_full {
+            return;
+        }
+        self.list_full = true;
+        self.log.warn("minimap player list queue full", &[]);
+    }
+
+    // the player lines of the world before do not count against the next one
+    pub fn players_reset(&mut self) {
+        self.players_lines = 0;
+        self.players_failed = false;
+        self.list_full = false;
     }
 }

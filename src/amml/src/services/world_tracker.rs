@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use amml_api::{BlockSource, Client, ColumnSample as GameSample, Ctx, Window};
 use bytemuck::Zeroable;
@@ -8,7 +9,9 @@ use minimap_os::services::MemoryInfo;
 use minimap_runtime::structs::{ProbeRequest, ScanPlan, SubmitStatus, TickInput};
 use minimap_store::structs::WorldIdentity;
 
-use crate::services::{BlockChangeQueue, ColumnProbe, CursorClip, MinimapLog, WorldIdentityReader};
+use crate::services::{
+    BlockChangeQueue, ColumnProbe, CursorClip, FaceLink, MinimapLog, PlayerReader, RosterQueue, WorldIdentityReader,
+};
 use crate::traits::MapSink;
 use crate::types::{ColorSource, QueuedColumn};
 
@@ -24,6 +27,7 @@ pub struct WorldTracker<S: MapSink> {
     log: MinimapLog,
     changes: BlockChangeQueue,
     plan: ScanPlan,
+    players: PlayerReader,
     staging: Box<ChunkProbe>,
     in_world: bool,
     dimension: i32,
@@ -32,8 +36,8 @@ pub struct WorldTracker<S: MapSink> {
 }
 
 impl<S: MapSink> WorldTracker<S> {
-    // `data_dir`: where the caches of servers and unnamed worlds go
-    pub fn new(ctx: &Ctx, sink: S, data_dir: &Path) -> Self {
+    // `data_dir`: where the caches of servers and unnamed worlds go; `roster` and `faces` are what the listeners fill
+    pub fn new(ctx: &Ctx, sink: S, data_dir: &Path, roster: Arc<RosterQueue>, faces: Arc<FaceLink>) -> Self {
         Self {
             sink,
             probe: ColumnProbe::new(ctx),
@@ -44,6 +48,7 @@ impl<S: MapSink> WorldTracker<S> {
             log: MinimapLog::new(ctx.log()),
             changes: BlockChangeQueue::new(),
             plan: ScanPlan::default(),
+            players: PlayerReader::new(ctx, roster, faces),
             staging: Box::new(ChunkProbe::zeroed()),
             in_world: false,
             dimension: -1,
@@ -104,7 +109,9 @@ impl<S: MapSink> WorldTracker<S> {
             private_bytes,
         };
         let mut plan = std::mem::take(&mut self.plan);
+        self.players.before_tick(Some(&player), &mut self.sink);
         self.sink.tick(&input, &mut plan);
+        self.players.after_tick(&player, &plan, &mut self.sink);
         self.probe.configure(plan.camera_height, plan.transparent_water);
         if let Some(source) = player.block_source() {
             self.probe_plan(&source, &plan);
@@ -132,6 +139,7 @@ impl<S: MapSink> WorldTracker<S> {
         self.changes.clear();
         self.probe.biomes().clear();
         self.log.world_left();
+        self.players.world_changed();
         self.in_world = false;
         self.dimension = -1;
     }
@@ -148,6 +156,7 @@ impl<S: MapSink> WorldTracker<S> {
         self.probe.biomes().clear();
         self.loaded = 0;
         self.log.world_entered(dimension);
+        self.players.world_changed();
         let kind = if matches!(identity, WorldIdentity::Remote { .. }) { "remote" } else { "local" };
         self.log.world_named(kind, self.identity.from_world_folder(&identity));
         if let Err(error) = self.sink.enter_world(&identity, dimension) {
@@ -167,6 +176,7 @@ impl<S: MapSink> WorldTracker<S> {
             ..TickInput::default()
         };
         let mut plan = std::mem::take(&mut self.plan);
+        self.players.before_tick(None, &mut self.sink);
         self.sink.tick(&input, &mut plan);
         self.cursor.apply(plan.cursor, mouse, window);
         self.plan = plan;

@@ -36,6 +36,19 @@ pub enum MinimapMessage {
     ArrowAtEdge,
     ShowDistance,
     Save,
+    ChosenFull,
+    ShowPlayers,
+    PlayersOff,
+    PlayersEveryone,
+    PlayersChosen,
+    Players,
+    Offline,
+    UnnamedPlayer,
+    SearchPlayers,
+    NoPlayers,
+    NeedsHeads,
+    NoPlayerRead,
+    ChosenOfListed,
 }
 
 impl Message for MinimapMessage {
@@ -73,6 +86,19 @@ impl Message for MinimapMessage {
         Self::ArrowAtEdge,
         Self::ShowDistance,
         Self::Save,
+        Self::ChosenFull,
+        Self::ShowPlayers,
+        Self::PlayersOff,
+        Self::PlayersEveryone,
+        Self::PlayersChosen,
+        Self::Players,
+        Self::Offline,
+        Self::UnnamedPlayer,
+        Self::SearchPlayers,
+        Self::NoPlayers,
+        Self::NeedsHeads,
+        Self::NoPlayerRead,
+        Self::ChosenOfListed,
     ];
 
     fn index(self) -> usize {
@@ -113,6 +139,19 @@ impl Message for MinimapMessage {
             Self::ArrowAtEdge => "Arrow at the edge when far away",
             Self::ShowDistance => "Show distance on the arrow",
             Self::Save => "Save",
+            Self::ChosenFull => "At most {count} player can be chosen",
+            Self::ShowPlayers => "Show players",
+            Self::PlayersOff => "Off",
+            Self::PlayersEveryone => "Everyone",
+            Self::PlayersChosen => "Chosen",
+            Self::Players => "Players",
+            Self::Offline => "offline",
+            Self::UnnamedPlayer => "Unnamed player",
+            Self::SearchPlayers => "Search players",
+            Self::NoPlayers => "No players to show",
+            Self::NeedsHeads => "Needs the Heads mod",
+            Self::NoPlayerRead => "Needs a newer AMML or game version",
+            Self::ChosenOfListed => "{chosen} of {listed}",
         }
     }
 
@@ -124,6 +163,7 @@ impl Message for MinimapMessage {
         match self {
             Self::WaypointsInDimension => Some("{count} in this dimension"),
             Self::BlocksAway => Some("{count} m away"),
+            Self::ChosenFull => Some("At most {count} players can be chosen"),
             _ => None,
         }
     }
@@ -142,6 +182,14 @@ impl Message for MinimapMessage {
             Self::Waypoint => Some("The right-click menu title on a waypoint that has no name, in capitals"),
             Self::AxisX | Self::AxisY | Self::AxisZ => Some("A world axis before its coordinate"),
             Self::North => Some("The letter for north on the map; one letter if possible"),
+            Self::ChosenFull => Some("A message when no more players can be chosen; {count} is the limit"),
+            Self::PlayersOff | Self::PlayersEveryone | Self::PlayersChosen => {
+                Some("One of the three choices of the Show players switch; keep it very short")
+            }
+            Self::Offline => Some("Beside the name of a chosen player who is not in the world or on the server"),
+            Self::UnnamedPlayer => Some("In the player list, for a player whose name is empty"),
+            Self::NeedsHeads => Some("Under the Show players switch; Heads is the name of a mod"),
+            Self::ChosenOfListed => Some("How many of the players in the list are chosen"),
             _ => None,
         }
     }

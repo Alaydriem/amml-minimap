@@ -3,6 +3,7 @@ mod cache_paths;
 mod folder_turns;
 mod journal;
 mod line_file;
+mod player_file;
 mod record_codec;
 mod region_codec;
 mod region_files;

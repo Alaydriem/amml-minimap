@@ -5,8 +5,10 @@ use minimap_core::config::{Config, ConfigMerge};
 use minimap_core::errors::WaypointError;
 use minimap_core::services::cave::LayerSelector;
 use minimap_core::services::input::InputController;
+use minimap_core::services::players::PlayerRoster;
 use minimap_core::structs::chunk::{ChunkProbe, ColumnSample};
 use minimap_core::structs::input::{KeyResult, KeybindInput};
+use minimap_core::structs::player::{PlayersState, RosterChange, ShowPlayers};
 use minimap_core::structs::pos::ChunkPos;
 use minimap_core::structs::settings::{SettingValue, SettingWrite};
 use minimap_core::structs::view::ControlFlags;
@@ -14,7 +16,7 @@ use minimap_store::services::{CachePaths, FolderTurns, StoreService};
 use minimap_store::structs::{StoreCommand, StoreEvent, StoreSettings, WorldIdentity};
 
 use crate::errors::RuntimeError;
-use crate::services::{ExportService, WaypointSync, WorldFlushes, WorldSession};
+use crate::services::{ExportService, PlayersSync, WaypointSync, WorldFlushes, WorldSession};
 use crate::structs::{
     CursorAction, PendingSettings, ProbeRequest, RuntimePaths, RuntimeStats, ScanPlan, Shared, SubmitStatus, TickInput,
 };
@@ -28,6 +30,10 @@ pub struct GameSide {
     session: Option<WorldSession>,
     config_store: StoreService,
     waypoints: WaypointSync,
+    // the chosen players' file, open from start to shutdown
+    players_sync: PlayersSync,
+    // a player was left out of the full list, and that is logged
+    roster_full: bool,
     store_events: Vec<StoreEvent>,
     exports: Arc<ExportService>,
     layers: LayerSelector,
@@ -55,7 +61,11 @@ impl GameSide {
         turns: Arc<FolderTurns>,
     ) -> Result<Self, RuntimeError> {
         let config_store = StoreService::start(None, StoreSettings::new(&config.store), None)?;
+        let mut players_sync = PlayersSync::new(paths.data_dir.clone());
+        players_sync.open(&config_store);
         let game = Self {
+            players_sync,
+            roster_full: false,
             input: InputController::new(&config),
             waypoints: WaypointSync::new(Arc::clone(&shared)),
             store_events: Vec::with_capacity(Self::MAX_STORE_EVENTS),
@@ -87,8 +97,9 @@ impl GameSide {
             show_minimap: view.show_minimap,
             show_coordinates: view.show_coordinates,
             cave: self.layers.is_cave(),
+            show_players: view.show_players,
             active,
-            gate: self.input.gate(&view, self.typing()),
+            gate: self.input.gate(&view, self.typing(), self.players_ready()),
         }
     }
 
@@ -154,6 +165,7 @@ impl GameSide {
             self.flushes.hand_off(flush, self.config.debug.telemetry);
         }
         self.waypoints.close(&self.config_store);
+        Shared::lock(&self.shared.players).leave_world();
         self.exports.leave_world();
         Shared::lock(&self.shared.ui).reset();
         if let Ok(mut chunks) = self.shared.chunks.write() {
@@ -174,12 +186,17 @@ impl GameSide {
         }
     }
 
-    // the overlay switches of the tools block are saved like the coordinates switch
+    // the switches of the tools block are saved like the coordinates switch
     fn sync_view_config(&mut self) {
-        let (grid, slime) = {
+        let (grid, slime, players) = {
             let view = Shared::lock(&self.shared.view);
-            (view.show_chunk_grid, view.show_slime_chunks)
+            (view.show_chunk_grid, view.show_slime_chunks, view.show_players)
         };
+        // a setting that is not one of the three reads as off, and is left as it is
+        if ShowPlayers::from_setting(self.config.players.show) != players {
+            self.config.players.show = players.setting() as i32;
+            self.pending.set(PendingSettings::SHOW_PLAYERS, SettingValue::Int(players.setting()));
+        }
         let world_map = &mut self.config.world_map;
         if world_map.show_chunk_grid != grid {
             world_map.show_chunk_grid = grid;
@@ -198,6 +215,7 @@ impl GameSide {
         self.sync_view_config();
         self.drain_store_events();
         self.waypoints.tick(input, &self.config_store);
+        self.tick_players(input, plan);
         let Some(session) = self.session.as_mut() else { return };
         if !input.player.present {
             return;
@@ -216,6 +234,30 @@ impl GameSide {
         if self.config.terrain.enable {
             let (bx, _, bz) = input.player.block();
             session.tick(ChunkPos::from_block(bx, bz, layer.id), plan);
+        }
+    }
+
+    // the chosen players are saved, and the plan says what to read of the other players
+    fn tick_players(&mut self, input: &TickInput, plan: &mut ScanPlan) {
+        let setting = Shared::lock(&self.shared.view).show_players;
+        let show = if input.player.present { setting } else { ShowPlayers::Off };
+        let mut players = Shared::lock(&self.shared.players);
+        let now = Instant::now();
+        players.expire(now);
+        self.players_sync.tick(players.chosen_mut(), &self.config_store, now);
+        players.face_requests(show, &input.player, &mut plan.face_requests);
+        plan.read_players = show != ShowPlayers::Off && players.state() == PlayersState::Ready;
+    }
+
+    pub fn roster(&mut self, change: RosterChange) {
+        // a cleared list is that of another world, which may fill up anew
+        if change == RosterChange::Clear {
+            self.roster_full = false;
+        }
+        let kept = Shared::lock(&self.shared.players).apply(change);
+        if !kept && !self.roster_full {
+            self.roster_full = true;
+            curia::warn!("the player list is full; some players are left out", { capacity: PlayerRoster::CAPACITY });
         }
     }
 
@@ -243,11 +285,12 @@ impl GameSide {
 
     pub fn keybind(&mut self, input: KeybindInput) -> KeyResult {
         let typing = self.typing();
-        let (result, radius, coordinates, closed) = {
+        let players_ready = self.players_ready();
+        let (result, radius, coordinates, players, closed) = {
             let mut view = Shared::lock(&self.shared.view);
             let was_open = view.world_map_open;
-            let result = self.input.on_keybind(&mut view, input, typing);
-            (result, view.minimap_radius, view.show_coordinates, was_open && !view.world_map_open)
+            let result = self.input.on_keybind(&mut view, input, typing, players_ready);
+            (result, view.minimap_radius, view.show_coordinates, view.show_players, was_open && !view.world_map_open)
         };
         if result.coordinates_changed {
             self.config.mini_map.show_coordinates = coordinates;
@@ -256,6 +299,11 @@ impl GameSide {
             self.pending.set(PendingSettings::WORLD_MAP_COORDINATES, SettingValue::Bool(coordinates));
             let state = if coordinates { "shown" } else { "hidden" };
             Shared::lock(&self.shared.ui).show_done(format!("Coordinates {state}"));
+        }
+        if result.players_changed {
+            let setting = players.setting();
+            self.config.players.show = setting as i32;
+            self.pending.set(PendingSettings::SHOW_PLAYERS, SettingValue::Int(setting));
         }
         if result.radius_changed {
             self.config.mini_map.radius_chunks = radius;
@@ -281,6 +329,10 @@ impl GameSide {
         self.shared.typing.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    fn players_ready(&self) -> bool {
+        self.shared.players_ready.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn stats(&self) -> RuntimeStats {
         self.session.as_ref().map_or_else(RuntimeStats::default, WorldSession::stats)
     }
@@ -289,6 +341,9 @@ impl GameSide {
     pub fn shutdown(&mut self) {
         self.leave_world();
         self.flushes.wait_all(WorldFlushes::WAIT);
+        // an answer with the chosen players that is waiting is taken, so that a change can be saved
+        self.drain_store_events();
+        self.players_sync.close(Shared::lock(&self.shared.players).chosen_mut(), &self.config_store);
         self.config_store.shutdown(Self::SHUTDOWN);
     }
 
@@ -298,6 +353,16 @@ impl GameSide {
         for event in self.store_events.drain(..) {
             match event {
                 StoreEvent::WaypointsLoaded { path, waypoints } => self.waypoints.on_loaded(&path, waypoints),
+                StoreEvent::PlayersLoaded { path, players } => {
+                    let mut board = Shared::lock(&self.shared.players);
+                    self.players_sync.on_loaded(&path, players, board.chosen_mut());
+                }
+                StoreEvent::PlayersLoadFailed { path, reason } => {
+                    self.players_sync.on_load_failed(&path, &reason, Instant::now());
+                }
+                StoreEvent::PlayersNotCopied { path } => {
+                    self.players_sync.on_not_copied(&path, Instant::now());
+                }
                 StoreEvent::Failed(message) => curia::warn!("store command failed", { error: message }),
                 _ => {}
             }

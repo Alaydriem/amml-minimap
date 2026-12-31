@@ -18,4 +18,6 @@ pub struct WorldMapFrame<'a> {
     pub angle: f32,
     // each visible region and the texture to draw for it, if one is resident
     pub regions: &'a [(RegionPos, Option<u32>)],
+    // the player painter draws the own head, so the arrow is left out
+    pub own_head: bool,
 }

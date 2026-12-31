@@ -1,21 +1,24 @@
-use amml_i18n::text::Text;
+use amml_i18n::text::{Args, Text};
 use amml_ui::draw::{Corner, Draw, TextFit, TextStyle, TypeSize};
 use amml_ui::font::FontFace;
 use amml_ui::icon::{Icon, IconSize};
+use amml_ui::state::DisabledReason;
+use amml_ui::text::UiText;
 use amml_ui::tokens::rule::Elevation;
 use amml_ui::tokens::{ColorToken, SpacingToken, color, spacing};
-use amml_ui::widget::{SectionHeader, Surface, SurfaceLevel};
+use amml_ui::widget::{SectionHeader, Segment, Segmented, Surface, SurfaceLevel};
 use egui::{Align2, Area, Context, Order, Rect, RichText, Sense, Ui, pos2, vec2};
 use minimap_core::services::draw::OverlayGate;
 use minimap_core::services::ui::DimensionName;
-use minimap_core::structs::ui::{MapAction, UiFrame};
+use minimap_core::structs::player::{PlayersState, ShowPlayers};
+use minimap_core::structs::ui::{MapAction, OpenList, UiFrame};
 
 use crate::id::MinimapUiId;
 use crate::message::MinimapMessage;
 use crate::views::{HoverView, SplitRow, ToggleRow, Words};
 
-// the top-left card: the dimension, the overlay switches, the waypoint list switch and what is
-// under the cursor
+// the top-left card: the dimension, the overlay switches, which players to show, the player and waypoint list
+// switches and what is under the cursor
 pub struct ToolsView;
 
 impl ToolsView {
@@ -25,11 +28,11 @@ impl ToolsView {
     pub const TITLE: TextStyle = TextStyle::new(TypeSize::Label, FontFace::Semibold);
     const ROW: TextStyle = TextStyle::new(TypeSize::Body, FontFace::Regular);
     const NOTE: TextStyle = TextStyle::new(TypeSize::Note, FontFace::Regular);
-    const WAYPOINTS_ROW: f32 = 32.0;
-    // the count badge on the waypoint list switch
+    const LIST_ROW: f32 = 32.0;
+    // the smallest count badge of a list switch
     const COUNT_BADGE: egui::Vec2 = vec2(28.0, 18.0);
 
-    // returns the card's bottom edge, where the waypoint list starts
+    // returns the card's bottom edge, where the open list starts
     pub fn show(ctx: &Context, frame: &UiFrame<'_>, actions: &mut Vec<MapAction>) -> f32 {
         let gap = <spacing::L as SpacingToken>::VALUE;
         let small = <spacing::S as SpacingToken>::VALUE;
@@ -54,7 +57,14 @@ impl ToolsView {
                 {
                     actions.push(MapAction::ToggleSlime);
                 }
-                if Self::waypoints_row(ui, frame.in_dimension, frame.ui.list_open()) {
+                Self::show_players(ui, frame, actions);
+                let open = frame.ui.open_list();
+                if Self::players_row(ui, frame.players.counts(), open == OpenList::Players) {
+                    actions.push(MapAction::TogglePlayerList);
+                }
+                let waypoints = Text::message(MinimapMessage::Waypoints);
+                let count = frame.in_dimension.to_string();
+                if Self::list_row(ui, Icon::Pin, &waypoints, &count, open == OpenList::Waypoints) {
                     actions.push(MapAction::ToggleList);
                 }
                 ui.add_space(small);
@@ -84,9 +94,47 @@ impl ToolsView {
         );
     }
 
-    // the waypoint list switch: an icon, the label, the count and a chevron; true when clicked
-    fn waypoints_row(ui: &mut Ui, count: usize, open: bool) -> bool {
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), Self::WAYPOINTS_ROW), Sense::click());
+    // which other players the maps show; disabled, with the reason under it, while they cannot be shown
+    fn show_players(ui: &mut Ui, frame: &UiFrame<'_>, actions: &mut Vec<MapAction>) {
+        let reason = match frame.players_state {
+            PlayersState::Ready => None,
+            PlayersState::NoProvider => Some(MinimapMessage::NeedsHeads),
+            PlayersState::NoGameRead => Some(MinimapMessage::NoPlayerRead),
+        };
+        let current = frame.view.show_players.setting();
+        let mut selected = usize::try_from(current).unwrap_or_default();
+        // the label has its own line: beside it, the game's wide font leaves no room for the three words
+        let label = Text::message(MinimapMessage::ShowPlayers);
+        ui.label(Words::rich(ui, &label, Self::ROW, <color::Text as ColorToken>::VALUE));
+        let segments = [MinimapMessage::PlayersOff, MinimapMessage::PlayersEveryone, MinimapMessage::PlayersChosen];
+        let segments = segments.map(|message| Segment::Text(Text::message(message))).into();
+        let height = <spacing::Row as SpacingToken>::VALUE;
+        let mut choices = Segmented::new(MinimapUiId::ShowPlayers.id(), &mut selected, segments).height(height);
+        if let Some(reason) = reason {
+            choices = choices.enabled(false, DisabledReason::message(reason));
+        }
+        let pressed = choices.show(ui, ui.available_width()).clicked();
+        let chosen = i32::try_from(selected).map_or(ShowPlayers::Off, ShowPlayers::from_setting);
+        // a press on Chosen asks again when it is set already: it opens the list
+        if chosen.setting() != current || (pressed && chosen == ShowPlayers::Chosen) {
+            actions.push(MapAction::SetShowPlayers(chosen));
+        }
+        if let Some(reason) = reason {
+            let note = Text::message(reason);
+            ui.label(Words::rich(ui, &note, Self::NOTE, <color::TextFaint as ColorToken>::VALUE));
+        }
+    }
+
+    // the player list switch, with how many of the listed players are chosen
+    fn players_row(ui: &mut Ui, (chosen, listed): (usize, usize), open: bool) -> bool {
+        let args = Args::new().uint("chosen", chosen as u64).uint("listed", listed as u64);
+        let count = UiText::resolve(ui.ctx(), &Text::format(MinimapMessage::ChosenOfListed, args));
+        Self::list_row(ui, Icon::People, &Text::message(MinimapMessage::Players), &count, open)
+    }
+
+    // the switch of a list: an icon, the label, the count and a chevron; true when clicked
+    fn list_row(ui: &mut Ui, icon: Icon, label: &Text, count: &str, open: bool) -> bool {
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), Self::LIST_ROW), Sense::click());
         let painter = ui.painter();
         let row = rect.expand2(vec2(<spacing::S as SpacingToken>::VALUE * 0.75, 0.0));
         if open {
@@ -94,31 +142,35 @@ impl ToolsView {
         } else if response.hovered() {
             Draw::fill(painter, row, Corner::Control, <color::BgHover as ColorToken>::VALUE);
         }
-        let icon = if open { <color::Accent as ColorToken>::VALUE } else { <color::TextDim as ColorToken>::VALUE };
+        let tint = if open { <color::Accent as ColorToken>::VALUE } else { <color::TextDim as ColorToken>::VALUE };
         let y = rect.center().y;
         let side = IconSize::Regular.points();
-        Icon::Pin.paint(
+        icon.paint(
             painter,
             Rect::from_center_size(pos2(rect.left() + 8.0, y), vec2(side, side)),
             IconSize::Regular,
-            icon,
+            tint,
         );
-        let badge = Rect::from_center_size(pos2(rect.right() - 36.0, y), Self::COUNT_BADGE);
+        let dim = <color::TextDim as ColorToken>::VALUE;
+        let count = painter.layout_no_wrap(count.to_owned(), FontFace::Regular.id(12.0), dim);
+        let width = (count.size().x + <spacing::S as SpacingToken>::VALUE * 2.0).max(Self::COUNT_BADGE.x);
+        let badge = Rect::from_min_max(
+            pos2(rect.right() - 22.0 - width, y - Self::COUNT_BADGE.y * 0.5),
+            pos2(rect.right() - 22.0, y + Self::COUNT_BADGE.y * 0.5),
+        );
         let text = <color::Text as ColorToken>::VALUE;
         let room = badge.left() - 8.0 - (rect.left() + 26.0);
-        let label = Text::message(MinimapMessage::Waypoints);
         Draw::text(
             painter,
             pos2(rect.left() + 26.0, y),
             Align2::LEFT_CENTER,
-            &label,
+            label,
             Self::ROW,
             text,
             TextFit::Truncate(room),
         );
         Draw::fill(painter, badge, Corner::Full, <color::BgField as ColorToken>::VALUE);
-        let dim = <color::TextDim as ColorToken>::VALUE;
-        painter.text(badge.center(), Align2::CENTER_CENTER, count.to_string(), FontFace::Regular.id(12.0), dim);
+        painter.galley(badge.center() - count.size() * 0.5, count, dim);
         let small = IconSize::Small.points();
         let chevron = Rect::from_center_size(pos2(rect.right() - 8.0, y), vec2(small, small));
         Icon::Chevron.paint(painter, chevron, IconSize::Small, dim);

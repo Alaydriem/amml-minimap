@@ -26,15 +26,15 @@ impl InputController {
     }
 
     // a keybind acts when `gate` says so; zoom acts on the key's repeats too, every other action on the press only.
-    // `typing`: a world map text field has the keyboard
-    pub fn on_keybind(&self, view: &mut ViewState, input: KeybindInput, typing: bool) -> KeyResult {
+    // `typing`: a world map text field has the keyboard; `players`: there are faces to show other players with
+    pub fn on_keybind(&self, view: &mut ViewState, input: KeybindInput, typing: bool, players: bool) -> KeyResult {
         let mut result = KeyResult::default();
         let acts = match input.phase {
             KeyPhase::Pressed => true,
             KeyPhase::Repeat => matches!(input.action, KeybindAction::ZoomIn | KeybindAction::ZoomOut),
             KeyPhase::Released => false,
         };
-        if !acts || !self.gate(view, typing).would_act(input.action, input.mouse_grabbed) {
+        if !acts || !self.gate(view, typing, players).would_act(input.action, input.mouse_grabbed) {
             return result;
         }
         match input.action {
@@ -51,11 +51,15 @@ impl InputController {
                 view.show_coordinates = !view.show_coordinates;
                 result.coordinates_changed = true;
             }
+            KeybindAction::CyclePlayers => {
+                view.show_players = view.show_players.next();
+                result.players_changed = true;
+            }
         }
         result
     }
 
-    pub fn gate(&self, view: &ViewState, typing: bool) -> KeyGate {
+    pub fn gate(&self, view: &ViewState, typing: bool, players: bool) -> KeyGate {
         let radius = view.minimap_radius;
         KeyGate {
             world_map_open: view.world_map_open,
@@ -63,6 +67,7 @@ impl InputController {
             can_zoom_in: self.zoomed(radius, true) != radius,
             can_zoom_out: self.zoomed(radius, false) != radius,
             waypoints: self.waypoints_enabled,
+            players,
         }
     }
 

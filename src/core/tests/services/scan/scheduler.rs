@@ -106,3 +106,55 @@ fn a_radius_above_the_maximum_is_clamped_and_still_spirals_from_the_centre() {
     let first = take(&mut scheduler, 0, 1, &FakeEnvironment::new());
     assert_eq!(first, vec![ChunkPos::new(0, 0, 0)]);
 }
+
+// ticks from a report at `tick` until the chunk is due again
+fn wait_after(scheduler: &mut ScanScheduler, pos: ChunkPos, outcome: ScanOutcome, tick: u64) -> u64 {
+    scheduler.report(pos, outcome, tick);
+    let due = (tick..tick + 10_000).find(|&at| !take(scheduler, at, 1, &FakeEnvironment::new()).is_empty());
+    due.map_or(u64::MAX, |due| due - tick)
+}
+
+#[test]
+fn a_chunk_that_stays_incomplete_is_read_less_and_less_often_up_to_a_limit() {
+    let mut scheduler = ScanScheduler::new(1200);
+    let pos = ChunkPos::new(0, 0, 0);
+    scheduler.update_center(pos, 0, 0);
+    take(&mut scheduler, 0, 1, &FakeEnvironment::new());
+    let mut tick = 0;
+    let mut waits = Vec::new();
+    for _ in 0..7 {
+        let wait = wait_after(&mut scheduler, pos, ScanOutcome::Scanned { needs_retry: true }, tick);
+        tick += wait;
+        waits.push(wait);
+    }
+    assert_eq!(waits, vec![20, 40, 80, 160, 320, 320, 320]);
+}
+
+#[test]
+fn a_complete_read_or_an_unloaded_chunk_starts_the_retry_waits_again() {
+    for between in [ScanOutcome::Scanned { needs_retry: false }, ScanOutcome::NotLoaded] {
+        let mut scheduler = ScanScheduler::new(1200);
+        let pos = ChunkPos::new(0, 0, 0);
+        scheduler.update_center(pos, 0, 0);
+        take(&mut scheduler, 0, 1, &FakeEnvironment::new());
+        let retry = ScanOutcome::Scanned { needs_retry: true };
+        let mut tick = wait_after(&mut scheduler, pos, retry, 0);
+        tick += wait_after(&mut scheduler, pos, retry, tick);
+        tick += wait_after(&mut scheduler, pos, between, tick);
+        assert_eq!(wait_after(&mut scheduler, pos, retry, tick), ScanScheduler::RETRY_TICKS);
+    }
+}
+
+#[test]
+fn a_retry_never_waits_longer_than_a_normal_rescan() {
+    let mut scheduler = ScanScheduler::new(50);
+    let pos = ChunkPos::new(0, 0, 0);
+    scheduler.update_center(pos, 0, 0);
+    take(&mut scheduler, 0, 1, &FakeEnvironment::new());
+    let retry = ScanOutcome::Scanned { needs_retry: true };
+    let mut tick = 0;
+    for _ in 0..4 {
+        tick += wait_after(&mut scheduler, pos, retry, tick);
+    }
+    assert_eq!(wait_after(&mut scheduler, pos, retry, tick), 50);
+}

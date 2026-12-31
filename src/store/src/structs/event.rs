@@ -2,6 +2,7 @@ use minimap_core::structs::biome::RegionBiomes;
 use minimap_core::structs::chunk::ChunkSurface;
 use std::path::PathBuf;
 
+use minimap_core::structs::player::ChosenPlayer;
 use minimap_core::structs::pos::{ChunkPos, RegionPos};
 use minimap_core::structs::waypoint::Waypoint;
 
@@ -15,6 +16,12 @@ pub enum StoreEvent {
     SurfacesLoaded { region: RegionPos, chunks: Vec<(ChunkPos, Box<ChunkSurface>, bool)> },
     // empty when the file is missing or was set aside as unreadable
     WaypointsLoaded { path: PathBuf, waypoints: Vec<Waypoint> },
+    // empty when the file is missing or was set aside as unreadable
+    PlayersLoaded { path: PathBuf, players: Vec<ChosenPlayer> },
+    // the players file could not be read; the file is left as it is
+    PlayersLoadFailed { path: PathBuf, reason: String },
+    // the players file was not replaced: it has entries that are left out and could not be copied
+    PlayersNotCopied { path: PathBuf },
     // the regions of the dimension with a region file, sorted by z then x
     RegionList { dim: i32, regions: Vec<RegionPos> },
     // always answered; empty when nothing is stored for the region

@@ -1,7 +1,10 @@
 use std::collections::HashMap;
+use std::time::Instant;
 
 use alaydriem_minimap::traits::MapSink;
+use minimap_core::services::players::PlayerBoard;
 use minimap_core::structs::chunk::{ChunkProbe, ColumnSample};
+use minimap_core::structs::player::{FaceAnswer, PlayerMark, PlayersSource, PlayersState, RosterChange};
 use minimap_core::structs::pos::ChunkPos;
 use minimap_runtime::errors::RuntimeError;
 use minimap_runtime::structs::{ProbeRequest, ScanPlan, SubmitStatus, TickInput};
@@ -19,6 +22,8 @@ pub struct RecordingSink {
     // the column a block change asks for, by block x and z
     pub column_requests: HashMap<(i32, i32), (ChunkPos, usize)>,
     pub ticks: Vec<TickInput>,
+    // answers what state the players are in, as the runtime does
+    pub board: PlayerBoard,
     pub submitted: Vec<(ChunkPos, SubmitStatus, ChunkProbe)>,
 }
 
@@ -61,6 +66,30 @@ impl MapSink for RecordingSink {
 
     fn biome_name(&mut self, id: u16, name: &str) {
         self.calls.push(SinkCall::BiomeName(id, name.to_string()));
+    }
+
+    fn players_source(&mut self, source: PlayersSource) -> PlayersState {
+        self.calls.push(SinkCall::Source(source));
+        self.board.set_source(source);
+        self.board.state()
+    }
+
+    fn player_marks(&mut self, marks: &[PlayerMark]) {
+        self.calls.push(SinkCall::Marks(marks.to_vec()));
+    }
+
+    fn roster(&mut self, change: RosterChange) {
+        self.calls.push(SinkCall::Roster(change));
+    }
+
+    fn face(&mut self, actor: i64, answer: FaceAnswer<'_>) {
+        self.board.answer(actor, answer, Instant::now());
+        self.calls.push(match answer {
+            FaceAnswer::Face { revision, pixels } => SinkCall::Face(actor, "face", revision, pixels[0]),
+            FaceAnswer::Unchanged => SinkCall::Face(actor, "unchanged", 0, 0),
+            FaceAnswer::NoFace => SinkCall::Face(actor, "none", 0, 0),
+            FaceAnswer::Off => SinkCall::Face(actor, "off", 0, 0),
+        });
     }
 
     fn resolve_void_color(&self, biome: &str, fallback: u32) -> u32 {

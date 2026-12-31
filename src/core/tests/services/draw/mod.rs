@@ -9,6 +9,7 @@ mod minimap_composer;
 mod minimap_painter;
 mod north_painter;
 mod overlay_gate;
+mod player_painter;
 mod region_order;
 mod slime_overlay_painter;
 mod text_scale;

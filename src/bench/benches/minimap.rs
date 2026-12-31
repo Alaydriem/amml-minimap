@@ -1,34 +1,40 @@
 // Criterion benches for every hot path. Each bench only drives struct methods.
 use std::hint::black_box;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use amml_ui::font::FontSource;
 use amml_ui::theme::Theme;
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use egui::{Context, Event, Pos2, RawInput, Rect, pos2, vec2};
-use minimap_bench::services::{BenchInputs, BenchTerrain, OverlayScenes};
+use minimap_bench::services::{BenchInputs, BenchTerrain, OverlayScenes, PlayerScenes};
 use minimap_bench::structs::BenchInput;
 use minimap_core::config::{Config, MiniMapConfig, TerrainConfig};
 use minimap_core::services::bake::{ChunkBaker, RegionBaker};
 use minimap_core::services::biome::{BiomeKeyTable, BiomeResolver};
 use minimap_core::services::cave::{CaveSurface, LayerSelector};
 use minimap_core::services::draw::{
-    ChunkGridPainter, MinimapComposer, MinimapPainter, NorthPainter, SlimeOverlayPainter, WaypointPainter,
-    WorldMapPainter,
+    ChunkGridPainter, MinimapComposer, MinimapPainter, NorthPainter, PlayerPainter, SlimeOverlayPainter,
+    WaypointPainter, WorldMapPainter,
 };
 use minimap_core::services::export::{AreaLayout, AreaRow};
 use minimap_core::services::memory::{ChunkStore, TileStore};
+use minimap_core::services::players::{ChosenPlayers, FaceBook, PlayerMotion, PlayerRoster, PlayerSelector};
 use minimap_core::services::slime::SlimeChunks;
-use minimap_core::services::ui::MapUi;
+use minimap_core::services::ui::{MapUi, PlayerList};
 use minimap_core::services::waypoints::WaypointStore;
 use minimap_core::structs::bake::{BakeOutput, BakeSettings, RegionBakeOutput};
 use minimap_core::structs::chunk::ColumnSample;
-use minimap_core::structs::draw::{DrawList, ExploredChunks, MapLayer, MinimapFrame, TextureOp, WorldMapFrame};
+use minimap_core::structs::draw::{
+    DrawList, ExploredChunks, MapLayer, MinimapFrame, OwnHead, TextureOp, WorldMapFrame,
+};
+use minimap_core::structs::player::{FaceAnswer, PlayerKey, PlayersState, ShowPlayers};
 use minimap_core::structs::pos::{ChunkPos, RegionPos};
 use minimap_core::structs::ui::{HintKeys, HoverInfo, MapAction, MenuTarget, UiFrame};
 use minimap_core::structs::view::CameraPose;
 use minimap_core::structs::view::ViewState;
 use minimap_core::structs::waypoint::WaypointSource;
+use minimap_runtime::services::PlayerCopy;
 use minimap_store::services::{Journal, RegionFiles};
 use minimap_store::structs::JournalRecord;
 use minimap_ui::map::LayerTextures;
@@ -226,6 +232,7 @@ impl MinimapBenches {
         let camera = CameraPose { x: 8.5, z: 8.5, yaw: 30.0 };
         let minimap = MinimapFrame {
             display_width: 1920.0,
+            display_height: 1080.0,
             camera,
             player_block: (8, 70, 8),
             radius_chunks: 8,
@@ -236,6 +243,7 @@ impl MinimapBenches {
             dim: 0,
             show_coordinates: true,
             angle: 0.0,
+            own_head: false,
         };
         let mut draw = DrawList::new();
         group.bench_function("minimap", |b| {
@@ -258,6 +266,7 @@ impl MinimapBenches {
             dim: 0,
             angle: 0.0,
             regions: &regions,
+            own_head: false,
         };
         let turned = MinimapFrame { angle: 0.7, ..minimap };
         group.bench_function("minimap_turned", |b| {
@@ -298,6 +307,140 @@ impl MinimapBenches {
             b.iter(|| {
                 draw.clear();
                 waypoints.paint_world_map(&world, store.waypoints(), &mut draw);
+            });
+        });
+        // 0 is the players setting Off: no heads and the arrow. With players, the own head is drawn too
+        let mut players = PlayerPainter::new(&Config::default());
+        for count in [0, 16, 128] {
+            let drawn = PlayerScenes::drawn(count);
+            let own = (count > 0).then_some(OwnHead { face: 0, yaw_rad: 0.5 });
+            let frame = MinimapFrame { own_head: own.is_some(), ..minimap };
+            group.bench_function(format!("minimap_players_{count}"), |b| {
+                b.iter(|| {
+                    draw.clear();
+                    painter.paint(&frame, &mut draw);
+                    players.paint_minimap(&frame, disc, &drawn, own, &mut draw);
+                });
+            });
+            let frame = WorldMapFrame { own_head: own.is_some(), ..world };
+            group.bench_function(format!("world_map_players_{count}"), |b| {
+                b.iter(|| {
+                    draw.clear();
+                    WorldMapPainter::paint(&frame, &mut draw);
+                    players.paint_world_map(&frame, &drawn, own, &mut draw);
+                });
+            });
+        }
+        group.finish();
+    }
+
+    // the work on the other players: that of the game thread's tick, and the render thread's copy
+    fn players(c: &mut Criterion) {
+        let mut group = c.benchmark_group("players");
+        let mut out = Vec::new();
+        for count in [16, 256] {
+            let marks = PlayerScenes::marks(count, 0.0);
+            let (roster, chosen) = PlayerScenes::roster(count);
+            let own = Some(PlayerScenes::OWN);
+            group.bench_function(format!("select_chosen_{count}"), |b| {
+                b.iter(|| {
+                    PlayerSelector::select(ShowPlayers::Chosen, &marks, &roster, &chosen, own, &mut out);
+                    black_box(out.len());
+                });
+            });
+        }
+        let still = PlayerScenes::marks(256, 0.0);
+        let moved = PlayerScenes::marks(256, 1.0);
+        let mut motion = PlayerMotion::new();
+        let mut flip = false;
+        group.bench_function("motion_update_256", |b| {
+            b.iter(|| {
+                flip = !flip;
+                motion.update(if flip { &moved } else { &still }, 1.0 / 60.0);
+                black_box(motion.marks().len());
+            });
+        });
+        let wanted: Vec<i64> = (1..=FaceBook::CAPACITY as i64).collect();
+        let pixels = [128u8; 4096];
+        let mut book = FaceBook::new();
+        let mut requests = Vec::new();
+        for _ in 0..16 {
+            book.requests(&wanted, &mut requests);
+            for request in &requests {
+                book.answer(request.actor, FaceAnswer::Face { revision: 1, pixels: &pixels });
+            }
+        }
+        group.bench_function("face_book_requests_128", |b| {
+            b.iter(|| {
+                book.requests(&wanted, &mut requests);
+                for request in &requests {
+                    book.answer(request.actor, FaceAnswer::Unchanged);
+                }
+            });
+        });
+        let player = PlayerScenes::player();
+        let mut board = PlayerScenes::board(256);
+        board.face_requests(ShowPlayers::Everyone, &player, &mut requests);
+        assert_eq!(requests.len(), FaceBook::PER_TICK, "the board asks for faces");
+        group.bench_function("board_face_requests_256", |b| {
+            b.iter(|| {
+                board.face_requests(ShowPlayers::Everyone, &player, &mut requests);
+                black_box(requests.len());
+            });
+        });
+        // one tick of the board: the positions read, the faces asked for and an unchanged answer to each
+        for count in [16, 128] {
+            let mut board = PlayerScenes::board(count);
+            let marks = PlayerScenes::marks(count, 0.0);
+            board.face_requests(ShowPlayers::Everyone, &player, &mut requests);
+            assert_eq!(requests.len(), FaceBook::PER_TICK, "the board asks for faces");
+            group.bench_function(format!("tick_{count}"), |b| {
+                b.iter(|| {
+                    let now = Instant::now();
+                    board.expire(now);
+                    board.set_marks(&marks, now);
+                    board.face_requests(ShowPlayers::Everyone, &player, &mut requests);
+                    for request in &requests {
+                        board.answer(request.actor, FaceAnswer::Unchanged, now);
+                    }
+                });
+            });
+        }
+        let board = Mutex::new(PlayerScenes::board(128));
+        let mut copy = PlayerCopy::new();
+        copy.refresh(&board, ShowPlayers::Everyone, false, None, 0..0, 1.0 / 60.0);
+        assert_eq!(copy.drawn().len(), 128, "every player is drawn");
+        assert!(copy.drawn().iter().filter(|player| player.face.is_some()).count() >= 127, "with a face");
+        group.bench_function("copy_refresh_128", |b| {
+            b.iter(|| {
+                copy.refresh(&board, ShowPlayers::Everyone, false, None, 0..0, 1.0 / 60.0);
+                black_box(copy.drawn().len());
+            });
+        });
+        // the open list made again, as after a change of the players or of the search
+        let (roster, chosen) = PlayerScenes::roster(PlayerRoster::CAPACITY);
+        assert_eq!(chosen.entries().len(), ChosenPlayers::CAPACITY);
+        let mut list = PlayerList::new();
+        let mut other = false;
+        for (name, query) in [("list_rebuild_512", ""), ("list_rebuild_512_search", "player 1")] {
+            group.bench_function(name, |b| {
+                b.iter(|| {
+                    other = !other;
+                    let own = PlayerScenes::OWN + i64::from(other);
+                    assert!(list.rebuild(&roster, &chosen, Some(own), query));
+                });
+            });
+        }
+        // the same with every chosen player offline, so that each is looked for among all who are online
+        let mut away = ChosenPlayers::new();
+        for i in 0..ChosenPlayers::CAPACITY {
+            let _ = away.toggle(&PlayerKey::Xuid(format!("away{i}")), &format!("Away {i:03}"));
+        }
+        group.bench_function("list_rebuild_512_offline", |b| {
+            b.iter(|| {
+                other = !other;
+                let own = PlayerScenes::OWN + i64::from(other);
+                assert!(list.rebuild(&roster, &away, Some(own), ""));
             });
         });
         group.finish();
@@ -350,6 +493,7 @@ impl MinimapBenches {
         let camera = CameraPose { x: 8.5, z: 8.5, yaw: 30.0 };
         let minimap = MinimapFrame {
             display_width: 1920.0,
+            display_height: 1080.0,
             camera,
             player_block: (8, 70, 8),
             radius_chunks: 8,
@@ -360,6 +504,7 @@ impl MinimapBenches {
             dim: 0,
             show_coordinates: true,
             angle: 0.0,
+            own_head: false,
         };
         let turned = MinimapFrame { angle: 0.7, ..minimap };
         let mut textures = LayerTextures::new(1024);
@@ -419,6 +564,7 @@ impl MinimapBenches {
             dim: 0,
             angle: 0.0,
             regions: &regions,
+            own_head: false,
         };
         group.bench_function("world_map_800_regions", |b| {
             b.iter(|| {
@@ -462,6 +608,7 @@ impl MinimapBenches {
         let mut panels = MapUi::new(1.0);
         panels.apply(MapAction::ToggleList, "", 0, &mut view, &mut store, 0);
         panels.open_menu((960.0, 540.0), MenuTarget::Ground { dim: 0, x: 0, y: 64, z: 0 });
+        let players = PlayerList::new();
         let mut layer = LayerPainter::new();
         let mut draw = DrawList::new();
         let mut markers = WaypointPainter::new(&Config::default());
@@ -478,6 +625,8 @@ impl MinimapBenches {
                 waypoints: &waypoints,
                 rows: &rows,
                 in_dimension: rows.len(),
+                players: &players,
+                players_state: PlayersState::Ready,
                 player_block: (0, 70, 0),
                 dim: 0,
                 hover: Some(HoverInfo { block: (-1, 0), chunk: (-1, 0), biome: Some("Plains") }),
@@ -611,6 +760,6 @@ criterion_group! {
     config = Criterion::default().sample_size(20).measurement_time(Duration::from_secs(2)).warm_up_time(Duration::from_millis(500));
     targets = MinimapBenches::probe_submit, MinimapBenches::chunk_bake, MinimapBenches::region_bake,
         MinimapBenches::minimap_compose, MinimapBenches::draw_list, MinimapBenches::export, MinimapBenches::cave, MinimapBenches::store,
-        MinimapBenches::world_map_tools, MinimapBenches::layer_paint
+        MinimapBenches::world_map_tools, MinimapBenches::layer_paint, MinimapBenches::players
 }
 criterion_main!(benches);

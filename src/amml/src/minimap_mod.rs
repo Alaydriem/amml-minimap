@@ -1,8 +1,9 @@
 use std::sync::{Mutex, PoisonError};
 
 use amml_api::amml_abi::{
-    BlockChanged, ClientTick, InjectedInputReleased, InputLeaseLost, InputLeaseResumed, InputLeaseSuspended, KeyInput,
-    ModsLoaded, ProviderGone, ProviderReady, ScreenshotTaken, ScreenshotWritten, WorldLeft,
+    BlockChanged, ClientTick, InjectedInputReleased, InputLeaseLost, InputLeaseResumed, InputLeaseSuspended,
+    JoinStarted, KeyInput, ModsLoaded, PlayerListUpdate, ProviderGone, ProviderReady, ScreenshotTaken,
+    ScreenshotWritten, WorldLeft,
 };
 use amml_api::{AmmlMod, ApiError, Area, Ctx, DisableCtx, Uses};
 
@@ -53,6 +54,12 @@ impl AmmlMod for MinimapMod {
         }
         feature "cursor_clip" {
             required area Area::WINDOW_CURSOR_CLIP;
+        }
+        feature "players" {
+            optional PlayerListUpdate;
+            optional JoinStarted;
+            optional area Area::ACTOR_LOCATOR_BAR;
+            optional area Area::ACTOR_UNIQUE_ID;
         }
     };
 

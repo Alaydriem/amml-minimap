@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use alaydriem_minimap::services::WorldTracker;
+use alaydriem_minimap::services::{FaceLink, RosterQueue, WorldTracker};
 use alaydriem_minimap::types::QueuedColumn;
 use amml_api::amml_abi::ClientTick;
 use amml_api::testing::{FakeClient, FakeGame};
@@ -13,6 +13,8 @@ use crate::support::{MinimapRig, RecordingSink};
 pub struct TrackerRig {
     pub game: FakeGame,
     pub tracker: Arc<Mutex<WorldTracker<RecordingSink>>>,
+    pub roster: Arc<RosterQueue>,
+    pub faces: Arc<FaceLink>,
     _dir: TempDir,
     _listener: Listener,
 }
@@ -23,7 +25,11 @@ impl TrackerRig {
         game.set_client(client);
         let dir = tempfile::tempdir().unwrap();
         let ctx = MinimapRig::ctx(&game);
-        let tracker = Arc::new(Mutex::new(WorldTracker::new(&ctx, sink, dir.path())));
+        let roster = Arc::new(RosterQueue::new());
+        roster.set_listening(true);
+        let faces = Arc::new(FaceLink::new());
+        let tracker = WorldTracker::new(&ctx, sink, dir.path(), Arc::clone(&roster), Arc::clone(&faces));
+        let tracker = Arc::new(Mutex::new(tracker));
         let ticking = Arc::clone(&tracker);
         let listener = ctx
             .events()
@@ -33,7 +39,7 @@ impl TrackerRig {
                 }
             })
             .unwrap();
-        Self { game, tracker, _dir: dir, _listener: listener }
+        Self { game, tracker, roster, faces, _dir: dir, _listener: listener }
     }
 
     pub fn tick(&self) {

@@ -1,15 +1,18 @@
-use crate::errors::WaypointError;
+use crate::errors::{PlayersError, WaypointError};
 use crate::services::input::InputController;
+use crate::services::players::ChosenPlayers;
 use crate::services::ui::DimensionName;
 use crate::services::waypoints::WaypointStore;
 use crate::structs::export::ExportKind;
+use crate::structs::player::ShowPlayers;
 use crate::structs::ui::{
-    DialogTarget, MapAction, MapMenu, MenuItem, MenuTarget, MessageKind, MessageLine, WaypointDialog,
+    DialogTarget, MapAction, MapMenu, MenuItem, MenuTarget, MessageKind, MessageLine, MessageText, OpenList, PlayerRow,
+    WaypointDialog,
 };
 use crate::structs::view::ViewState;
 use crate::structs::waypoint::{Waypoint, WaypointEdit, WaypointSource};
 
-// the world map's right-click menu, the waypoint dialog, the message line, the waypoint list switch
+// the world map's right-click menu, the waypoint dialog, the message line, which list is open
 // and the last removal; the render thread gives it the UI's actions
 pub struct MapUi {
     scale: f32,
@@ -24,8 +27,8 @@ pub struct MapUi {
     waypoints_shown: bool,
     // an export chosen from the menu, until the runtime takes it
     export: Option<ExportKind>,
-    // the world map's waypoint list is shown
-    list_open: bool,
+    // the list under the world map's tools card
+    open_list: OpenList,
 }
 
 impl MapUi {
@@ -42,12 +45,29 @@ impl MapUi {
             clipboard: None,
             waypoints_shown: true,
             export: None,
-            list_open: false,
+            open_list: OpenList::None,
         }
     }
 
+    // the waypoint list is shown
     pub fn list_open(&self) -> bool {
-        self.list_open
+        self.open_list == OpenList::Waypoints
+    }
+
+    pub fn open_list(&self) -> OpenList {
+        self.open_list
+    }
+
+    // the switch of `rows[index]`: the player of that row becomes what the switch did not show. A full list of
+    // chosen players takes nobody and says so
+    pub fn toggle_chosen(&mut self, rows: &[PlayerRow], index: usize, chosen: &mut ChosenPlayers) {
+        let Some(row) = rows.get(index) else { return };
+        if chosen.contains(&row.key) != row.chosen {
+            return;
+        }
+        if let Err(PlayersError::Full(limit)) = chosen.toggle(&row.key, &row.name) {
+            self.show_chosen_full(limit);
+        }
     }
 
     // a panel's request, after the UI frame that made it; `name` is the dialog's typed name and
@@ -67,7 +87,17 @@ impl MapUi {
                 view.show_slime_chunks = !view.show_slime_chunks
             }
             MapAction::ToggleSlime => {}
-            MapAction::ToggleList => self.list_open = !self.list_open,
+            MapAction::ToggleList => self.toggle_list(OpenList::Waypoints),
+            MapAction::TogglePlayerList => self.toggle_list(OpenList::Players),
+            MapAction::SetShowPlayers(players) => {
+                view.show_players = players;
+                // players are chosen in the list
+                if players == ShowPlayers::Chosen {
+                    self.open_list = OpenList::Players;
+                }
+            }
+            // needs the rows of the frame: `toggle_chosen`
+            MapAction::ToggleChosen(_) => {}
             MapAction::CentreOn { x, z } => view.anchor = Some((x, z)),
             MapAction::Choose(item) => {
                 if let Some(menu) = self.menu.take() {
@@ -143,12 +173,17 @@ impl MapUi {
 
     // a note, or a refusal or error
     pub fn show_message(&mut self, text: String) {
-        self.message = Some(MessageLine { text, remaining: Self::MESSAGE_SECONDS, kind: MessageKind::Info });
+        self.say(MessageText::Plain(text), MessageKind::Info);
     }
 
     // a note that something the player asked for was done
     pub fn show_done(&mut self, text: String) {
-        self.message = Some(MessageLine { text, remaining: Self::MESSAGE_SECONDS, kind: MessageKind::Done });
+        self.say(MessageText::Plain(text), MessageKind::Done);
+    }
+
+    // a choice refused because `limit` players are chosen
+    pub fn show_chosen_full(&mut self, limit: usize) {
+        self.say(MessageText::ChosenFull(limit), MessageKind::Info);
     }
 
     // the message and the undo it offers run out together
@@ -188,7 +223,16 @@ impl MapUi {
         self.undo = None;
         self.clipboard = None;
         self.export = None;
-        self.list_open = false;
+        self.open_list = OpenList::None;
+    }
+
+    // opens `list` in place of the other one, or closes it when it is open
+    fn toggle_list(&mut self, list: OpenList) {
+        self.open_list = if self.open_list == list { OpenList::None } else { list };
+    }
+
+    fn say(&mut self, text: MessageText, kind: MessageKind) {
+        self.message = Some(MessageLine { text, remaining: Self::MESSAGE_SECONDS, kind });
     }
 
     fn open_dialog(&mut self, dialog: impl FnOnce(u64) -> WaypointDialog) {

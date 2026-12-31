@@ -1,6 +1,8 @@
-use minimap_core::services::ui::{MapUi, WaypointFilter};
+use minimap_core::services::players::{ChosenPlayers, FaceBook, PlayerRoster};
+use minimap_core::services::ui::{MapUi, PlayerList, WaypointFilter};
 use minimap_core::services::waypoints::WaypointStore;
-use minimap_core::structs::draw::{DrawList, MapLayer};
+use minimap_core::structs::draw::{DrawList, MapLayer, TextureOp};
+use minimap_core::structs::player::{FaceAnswer, PlayerKey, PlayersState, RosterChange};
 use minimap_core::structs::ui::{HintKeys, HoverInfo, MapAction, UiFrame};
 use minimap_core::structs::view::ViewState;
 use minimap_core::structs::waypoint::{Waypoint, WaypointSource};
@@ -24,10 +26,17 @@ pub struct Scene {
     pub hover: Option<HoverInfo<'static>>,
     pub mesh: PassOutput,
     pub actions: Vec<MapAction>,
+    // who is online, who is chosen, their faces and the list made of them; the player is actor OWN
+    pub roster: PlayerRoster,
+    pub chosen: ChosenPlayers,
+    pub faces: FaceBook,
+    pub players: PlayerList,
+    pub players_state: PlayersState,
 }
 
 impl Scene {
     pub const PLAYER: (i32, i32, i32) = (214, 70, -88);
+    pub const OWN: i64 = 1;
     pub const NAMES: [(&'static str, i32, i32); 7] = [
         ("Base", 214, -88),
         ("Iron farm", 342, -31),
@@ -63,7 +72,40 @@ impl Scene {
             hover: None,
             mesh: PassOutput::new(),
             actions: Vec::new(),
+            roster: PlayerRoster::new(),
+            chosen: ChosenPlayers::new(),
+            faces: FaceBook::new(),
+            players: PlayerList::new(),
+            players_state: PlayersState::Ready,
         }
+    }
+
+    // a player who is online, known by `x<actor>`
+    pub fn join(&mut self, actor: i64, name: &str) {
+        let mut uuid = [0; 16];
+        uuid[..8].copy_from_slice(&actor.to_le_bytes());
+        let change = RosterChange::Add { uuid, actor, name: name.to_owned(), xuid: format!("x{actor}") };
+        self.roster.apply(change, &mut self.chosen);
+    }
+
+    pub fn leave(&mut self, actor: i64) {
+        let mut uuid = [0; 16];
+        uuid[..8].copy_from_slice(&actor.to_le_bytes());
+        self.roster.apply(RosterChange::Remove { uuid }, &mut self.chosen);
+    }
+
+    pub fn choose(&mut self, actor: i64, name: &str) {
+        let _ = self.chosen.toggle(&PlayerKey::Xuid(format!("x{actor}")), name);
+    }
+
+    pub fn face(&mut self, actor: i64) {
+        self.faces.requests(&[actor], &mut Vec::new());
+        self.faces.answer(actor, FaceAnswer::Face { revision: 1, pixels: &[200; 4096] });
+    }
+
+    pub fn open_players(&mut self) {
+        let mut store = WaypointStore::new(1, 1);
+        self.ui.apply(MapAction::TogglePlayerList, "", 0, &mut self.view, &mut store, 0);
     }
 
     // one frame with the cursor at `cursor`; the actions it returned are kept
@@ -71,7 +113,14 @@ impl Scene {
         let mut filter = WaypointFilter::new();
         filter.set_query(self.painter.search());
         filter.collect(&self.waypoints, self.dim, &mut self.rows);
+        self.players.rebuild(&self.roster, &self.chosen, Some(Self::OWN), self.painter.player_search());
+        self.players.refresh_faces(&self.faces);
+        let atlas = self.players.has_faces().then(|| vec![self.faces.atlas().to_vec()]);
+        let (width, height) = FaceBook::ATLAS;
+        let upload = [TextureOp::Upload { tex: FaceBook::TEXTURE, width, height, buffer: 0 }];
         let frame = UiFrame {
+            players: &self.players,
+            players_state: self.players_state,
             panels: true,
             ui: &self.ui,
             view: &self.view,
@@ -84,9 +133,13 @@ impl Scene {
             keys: HintKeys { toggle: "M" },
         };
         let input = Frames::input(cursor, left_down, events);
-        let (painter, textures, actions) = (&mut self.painter, &self.textures, &mut self.actions);
+        let (painter, textures, actions) = (&mut self.painter, &mut self.textures, &mut self.actions);
         actions.clear();
         self.harness.run(&input, &mut self.mesh, |ctx| {
+            textures.ensure_context(ctx);
+            if let Some(buffers) = &atlas {
+                textures.apply(ctx, &upload, buffers);
+            }
             actions.extend_from_slice(painter.paint(ctx, MapLayer::Overlay, &DrawList::new(), textures, Some(&frame)));
         });
     }

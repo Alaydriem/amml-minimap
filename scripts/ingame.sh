@@ -1,4 +1,4 @@
-# The body of the ingame mise task: packages minimap and modmanager, then runs them in game through amml's mod-neutral
+# The body of the ingame mise task: packages minimap, modmanager and Heads, then runs them in game through amml's mod-neutral
 # runner (`mise run ingame-run`, see docs/ingame.md in amml). The steps of the run are in scripts/ingame-steps.sh.
 set -e
 amml="${usage_amml:-${AMML_DIR:-../amml}}"
@@ -7,11 +7,15 @@ amml="$(cd "$amml" && pwd -P)"
 modmanager="${usage_modmanager:-${AMML_MODMANAGER_DIR:-../modmanager}}"
 [ -f "$modmanager/mise.toml" ] || { echo "no modmanager checkout at '$modmanager' (--modmanager, else AMML_MODMANAGER_DIR, else ../modmanager)"; exit 1; }
 modmanager="$(cd "$modmanager" && pwd -P)"
+heads="${usage_heads:-${AMML_HEADS_DIR:-../heads}}"
+[ -f "$heads/mise.toml" ] || { echo "no heads checkout at '$heads' (--heads, else AMML_HEADS_DIR, else ../heads)"; exit 1; }
+heads="$(cd "$heads" && pwd -P)"
 
 mise run package
 mise --cd "$modmanager" run package
+mise --cd "$heads" run package
 args=(--instance "${usage_instance:?--instance is required}"
-  --mod "$PWD/dist/@alaydriem/minimap" --mod "$modmanager/dist/@amml/modmanager"
+  --mod "$PWD/dist/@alaydriem/minimap" --mod "$modmanager/dist/@amml/modmanager" --mod "$heads/dist/@alaydriem/heads"
   --world-copy minimap
   --steps "$PWD/scripts/ingame-steps.sh")
 mise --cd "$amml" run ingame-run -- "${args[@]}"

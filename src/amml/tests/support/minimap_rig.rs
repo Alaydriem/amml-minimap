@@ -1,5 +1,5 @@
 use amm_client::test_support::FakeTable;
-use amml_api::amml_abi::{BlockChanged, ClientTick, KeyInput, WorldLeft};
+use amml_api::amml_abi::{BlockChanged, ClientTick, JoinStarted, KeyInput, PlayerListUpdate, WorldLeft};
 use amml_api::testing::{FakeClient, FakeGame, FakeWindow, FakeWorld};
 use amml_api::{Area, Ctx, Rotation, Vec3};
 
@@ -20,7 +20,20 @@ impl MinimapRig {
         Area::WINDOW_CURSOR_CLIP,
     ];
 
+    pub const PLAYER_AREAS: [Area; 2] = [Area::ACTOR_LOCATOR_BAR, Area::ACTOR_UNIQUE_ID];
+
     pub fn game() -> FakeGame {
+        let game = Self::game_without_players();
+        game.offer::<PlayerListUpdate>();
+        game.offer::<JoinStarted>();
+        for area in Self::PLAYER_AREAS {
+            game.offer_area(area);
+        }
+        game
+    }
+
+    // a loader that serves nothing of the other players
+    pub fn game_without_players() -> FakeGame {
         let game = FakeTable::game();
         game.offer::<ClientTick>();
         game.offer::<WorldLeft>();

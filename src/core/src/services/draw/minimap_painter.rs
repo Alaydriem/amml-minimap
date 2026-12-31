@@ -80,20 +80,22 @@ impl MinimapPainter {
             Self::clipped_line(draw, (corners[i], corners[(i + 1) % 4]), centre, clip, (current, thickness));
         }
 
-        let (sin, cos) = (frame.camera.render_yaw_rad() + frame.angle).sin_cos();
-        let rotate = |x: f32, z: f32| (centre.0 + (x * cos - z * sin) * ws, centre.1 + (x * sin + z * cos) * ws);
-        draw.push(DrawCommand::TriangleFilled {
-            a: rotate(0.0, -10.0),
-            b: rotate(-7.0, 10.0),
-            c: rotate(7.0, 10.0),
-            colour: Self::colour(c.player_arrow_outline_color),
-        });
-        draw.push(DrawCommand::TriangleFilled {
-            a: rotate(0.0, -8.0),
-            b: rotate(-5.0, 8.0),
-            c: rotate(5.0, 8.0),
-            colour: Self::colour(c.player_arrow_fill_color),
-        });
+        if !frame.own_head {
+            let (sin, cos) = (frame.camera.render_yaw_rad() + frame.angle).sin_cos();
+            let rotate = |x: f32, z: f32| (centre.0 + (x * cos - z * sin) * ws, centre.1 + (x * sin + z * cos) * ws);
+            draw.push(DrawCommand::TriangleFilled {
+                a: rotate(0.0, -10.0),
+                b: rotate(-7.0, 10.0),
+                c: rotate(7.0, 10.0),
+                colour: Self::colour(c.player_arrow_outline_color),
+            });
+            draw.push(DrawCommand::TriangleFilled {
+                a: rotate(0.0, -8.0),
+                b: rotate(-5.0, 8.0),
+                c: rotate(5.0, 8.0),
+                colour: Self::colour(c.player_arrow_fill_color),
+            });
+        }
 
         if frame.show_coordinates {
             let (x, y, z) = frame.player_block;
@@ -146,7 +148,7 @@ impl MinimapPainter {
     }
 
     // config colours are 0xRRGGBBAA; draw colours are packed like IM_COL32
-    fn colour(rrggbbaa: u32) -> u32 {
+    pub(crate) fn colour(rrggbbaa: u32) -> u32 {
         let [r, g, b, a] = rrggbbaa.to_be_bytes();
         Rgba::new(r, g, b, a).packed()
     }

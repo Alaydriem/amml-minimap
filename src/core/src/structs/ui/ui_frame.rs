@@ -1,4 +1,5 @@
-use crate::services::ui::MapUi;
+use crate::services::ui::{MapUi, PlayerList};
+use crate::structs::player::PlayersState;
 use crate::structs::ui::{HintKeys, HoverInfo};
 use crate::structs::view::ViewState;
 use crate::structs::waypoint::Waypoint;
@@ -11,6 +12,10 @@ pub struct UiFrame<'a> {
     pub ui: &'a MapUi,
     pub view: &'a ViewState,
     pub waypoints: &'a [Waypoint],
+    // the player list's rows and its counts
+    pub players: &'a PlayerList,
+    // whether other players can be shown
+    pub players_state: PlayersState,
     // indices into `waypoints` the list shows, after the search
     pub rows: &'a [usize],
     // waypoints in the player's dimension, before the search

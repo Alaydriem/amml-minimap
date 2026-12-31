@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock};
 
 use amm_client::link::ManagerLink;
 use minimap_core::structs::chunk::{ChunkProbe, ColumnSample};
+use minimap_core::structs::player::{FaceAnswer, PlayerMark, PlayersSource, PlayersState, RosterChange};
 use minimap_core::structs::pos::ChunkPos;
 use minimap_link::errors::SessionError;
 use minimap_link::services::{KeyFeed, LinkPort, MinimapSession, SystemClipboard};
@@ -79,6 +80,22 @@ impl MapSink for MapSession {
 
     fn biome_name(&mut self, id: u16, name: &str) {
         self.runtime.biome_name(id, name);
+    }
+
+    fn players_source(&mut self, source: PlayersSource) -> PlayersState {
+        self.runtime.players_source(source)
+    }
+
+    fn player_marks(&mut self, marks: &[PlayerMark]) {
+        self.runtime.player_marks(marks);
+    }
+
+    fn roster(&mut self, change: RosterChange) {
+        self.runtime.roster(change);
+    }
+
+    fn face(&mut self, actor: i64, answer: FaceAnswer<'_>) {
+        self.runtime.face(actor, answer);
     }
 
     fn resolve_void_color(&self, biome: &str, fallback: u32) -> u32 {

@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::services::scan::ScanOutcome;
+use crate::services::scan::scan_entry::ScanEntry;
 use crate::services::scan::scan_key::ScanKey;
 use crate::structs::pos::ChunkPos;
 use crate::traits::ScanHistory;
@@ -11,11 +12,13 @@ pub struct ScanScheduler {
     rescan_interval: u64,
     queue: BTreeSet<ScanKey>,
     // every chunk in the square; a key absent from `queue` is in flight
-    entries: HashMap<(i32, i32), ScanKey>,
+    entries: HashMap<(i32, i32), ScanEntry>,
 }
 
 impl ScanScheduler {
     pub const RETRY_TICKS: u64 = 20;
+    // the wait doubles with each incomplete read in a row, up to this: a server may never send the missing part
+    pub const MAX_RETRY_TICKS: u64 = 320;
     pub const MAX_RADIUS: i32 = 64;
 
     pub fn new(rescan_interval: u64) -> Self {
@@ -55,7 +58,7 @@ impl ScanScheduler {
             if let Some(last) = history.last_scan(pos)
                 && tick.saturating_sub(last) < self.rescan_interval
             {
-                self.requeue(key, last + self.rescan_interval);
+                self.requeue(key, last + self.rescan_interval, 0);
                 continue;
             }
             out.push(pos);
@@ -63,24 +66,29 @@ impl ScanScheduler {
     }
 
     pub fn report(&mut self, pos: ChunkPos, outcome: ScanOutcome, tick: u64) {
-        let Some(key) = self.entries.get(&(pos.x, pos.z)).copied() else { return };
+        let Some(ScanEntry { key, retries }) = self.entries.get(&(pos.x, pos.z)).copied() else { return };
         if self.center.map(|c| c.dim) != Some(pos.dim) || self.queue.contains(&key) {
             return;
         }
-        let due = match outcome {
-            ScanOutcome::Scanned { needs_retry: false } => tick + self.rescan_interval,
-            ScanOutcome::Scanned { needs_retry: true } | ScanOutcome::NotLoaded | ScanOutcome::TopPlaceholder => {
-                tick + Self::RETRY_TICKS
-            }
-            ScanOutcome::NotProbed => key.due,
+        let (due, retries) = match outcome {
+            ScanOutcome::Scanned { needs_retry: false } => (tick + self.rescan_interval, 0),
+            ScanOutcome::Scanned { needs_retry: true } => (tick + self.retry_wait(retries), retries.saturating_add(1)),
+            // no column was read, so asking again soon costs little
+            ScanOutcome::NotLoaded | ScanOutcome::TopPlaceholder => (tick + Self::RETRY_TICKS, 0),
+            ScanOutcome::NotProbed => (key.due, retries),
         };
-        self.requeue(key, due);
+        self.requeue(key, due, retries);
     }
 
-    fn requeue(&mut self, key: ScanKey, due: u64) {
+    fn retry_wait(&self, retries: u8) -> u64 {
+        let longest = Self::MAX_RETRY_TICKS.min(self.rescan_interval).max(Self::RETRY_TICKS);
+        (Self::RETRY_TICKS << retries.min(16)).min(longest)
+    }
+
+    fn requeue(&mut self, key: ScanKey, due: u64, retries: u8) {
         let next = ScanKey::new(due, key.rank, key.x, key.z);
         self.queue.insert(next);
-        self.entries.insert((key.x, key.z), next);
+        self.entries.insert((key.x, key.z), ScanEntry::new(next, retries));
     }
 
     fn rebuild(&mut self, center: ChunkPos, radius: i32, tick: u64) {
@@ -97,10 +105,10 @@ impl ScanScheduler {
 
     fn shift(&mut self, old: ChunkPos, center: ChunkPos, tick: u64) {
         let r = self.radius;
-        self.entries.retain(|&(x, z), key| {
+        self.entries.retain(|&(x, z), entry| {
             let inside = (x - center.x).abs() <= r && (z - center.z).abs() <= r;
             if !inside {
-                self.queue.remove(key);
+                self.queue.remove(&entry.key);
             }
             inside
         });
@@ -119,6 +127,6 @@ impl ScanScheduler {
     fn insert(&mut self, center: ChunkPos, dx: i32, dz: i32, tick: u64) {
         let key = ScanKey::new(tick, ScanKey::spiral_rank(dx, dz, self.radius), center.x + dx, center.z + dz);
         self.queue.insert(key);
-        self.entries.insert((key.x, key.z), key);
+        self.entries.insert((key.x, key.z), ScanEntry::new(key, 0));
     }
 }

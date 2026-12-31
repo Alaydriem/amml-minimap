@@ -1,10 +1,10 @@
 use minimap_core::structs::settings::{SettingValue, SettingWrite};
 
 // the values the player changes in play, waiting to be saved as manager settings; one slot per path, so the
-// last change wins and the queue never holds more than five writes
+// last change wins and the queue never holds more than six writes
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PendingSettings {
-    slots: [Option<SettingValue>; 5],
+    slots: [Option<SettingValue>; 6],
 }
 
 impl PendingSettings {
@@ -13,14 +13,21 @@ impl PendingSettings {
     pub const WORLD_MAP_COORDINATES: &'static str = "world_map.show_coordinates";
     pub const CHUNK_GRID: &'static str = "world_map.show_chunk_grid";
     pub const SLIME_CHUNKS: &'static str = "world_map.show_slime_chunks";
-    const PATHS: [&'static str; 5] =
-        [Self::RADIUS, Self::MINI_MAP_COORDINATES, Self::WORLD_MAP_COORDINATES, Self::CHUNK_GRID, Self::SLIME_CHUNKS];
+    pub const SHOW_PLAYERS: &'static str = "players.show";
+    const PATHS: [&'static str; 6] = [
+        Self::RADIUS,
+        Self::MINI_MAP_COORDINATES,
+        Self::WORLD_MAP_COORDINATES,
+        Self::CHUNK_GRID,
+        Self::SLIME_CHUNKS,
+        Self::SHOW_PLAYERS,
+    ];
 
     pub fn new() -> Self {
         Self::default()
     }
 
-    // a path that is not one of the five is ignored
+    // a path that is not one of the six is ignored
     pub fn set(&mut self, path: &'static str, value: SettingValue) {
         if let Some(index) = Self::PATHS.iter().position(|known| *known == path) {
             self.slots[index] = Some(value);
