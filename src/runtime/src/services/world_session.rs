@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use minimap_core::config::Config;
 use minimap_core::services::biome::BiomeResolver;
@@ -9,7 +9,7 @@ use minimap_core::services::cave::{CaveSurface, LayerSelector};
 use minimap_core::services::dirty::DirtyTracker;
 use minimap_core::services::export::AreaLayout;
 use minimap_core::services::memory::ChunkStore;
-use minimap_core::services::scan::{ScanOutcome, ScanScheduler};
+use minimap_core::services::scan::{ScanBudget, ScanOutcome, ScanScheduler};
 use minimap_core::structs::bake::BakeJob;
 use minimap_core::structs::chunk::{ChunkProbe, ChunkSurface, ColumnSample, EvictedChunk};
 use minimap_core::structs::export::ViewRegions;
@@ -57,7 +57,11 @@ pub struct WorldSession {
     cave_floor: Option<i16>,
     tick: u64,
     scan_radius: i32,
+    // the most chunks one tick may read; the budget lowers it to what fits the time
     scan_limit: usize,
+    scan_budget: ScanBudget,
+    // when the host began to read the next chunk: the end of the tick or of the submit before
+    probe_started: Option<Instant>,
     player_chunk: ChunkPos,
     stats: RuntimeStats,
     exports: Arc<ExportService>,
@@ -121,6 +125,8 @@ impl WorldSession {
             tick: 0,
             scan_radius: config.terrain.scan_radius / 16,
             scan_limit: config.terrain.scan_max_chunks_per_frame.max(1) as usize,
+            scan_budget: ScanBudget::new(config.terrain.scan_max_chunks_per_frame.max(1) as usize),
+            probe_started: None,
             player_chunk: ChunkPos::new(0, 0, dim),
             stats: RuntimeStats::default(),
             exports,
@@ -289,6 +295,7 @@ impl WorldSession {
         self.forward_biome_requests();
         self.scheduler.update_center(player_chunk, self.scan_radius, self.tick);
         if let Ok(chunks) = shared.chunks.try_read() {
+            // more than are read, because the host passes over those that are not loaded
             self.scheduler.take_due(self.tick, self.scan_limit * 4, &*chunks, &mut plan.candidates);
             self.jobs.clear();
             self.tracker.tick(&chunks, &mut self.jobs);
@@ -311,12 +318,24 @@ impl WorldSession {
             self.prefetch_surfaces();
         }
         self.biomes.take_requests(&mut plan.biome_requests);
-        plan.limit = self.scan_limit;
+        plan.limit = self.scan_budget.limit();
         plan.camera_height = self.camera_height;
         plan.transparent_water = self.shared.settings.transparent_water;
+        self.probe_started = Some(Instant::now());
     }
 
     pub fn submit_chunk(&mut self, pos: ChunkPos, status: SubmitStatus, probe: &ChunkProbe) {
+        self.take_probe(pos, status, probe);
+        // the store work of a chunk is game thread time too, so it counts with the read
+        if status == SubmitStatus::Loaded {
+            let now = Instant::now();
+            if let Some(started) = self.probe_started.replace(now) {
+                self.scan_budget.note(now.saturating_duration_since(started));
+            }
+        }
+    }
+
+    fn take_probe(&mut self, pos: ChunkPos, status: SubmitStatus, probe: &ChunkProbe) {
         let outcome = match status {
             SubmitStatus::NotLoaded => ScanOutcome::NotLoaded,
             SubmitStatus::TopPlaceholder => ScanOutcome::TopPlaceholder,
