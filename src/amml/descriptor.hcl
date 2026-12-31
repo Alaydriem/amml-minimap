@@ -1,7 +1,7 @@
 namespace    = "alaydriem"
 name         = "minimap"
 display_name = "Minimap"
-version      = "26.71.2"
+version      = "26.71.5"
 author       = "Alaydriem"
 config_path  = "config.hcl"
 

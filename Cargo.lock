@@ -1849,7 +1849,7 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "minimap-amml"
-version = "26.71.2"
+version = "26.71.5"
 dependencies = [
  "amm-abi",
  "amm-client",
@@ -1870,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "minimap-bench"
-version = "26.71.2"
+version = "26.71.5"
 dependencies = [
  "amml-ui",
  "criterion",
@@ -1886,7 +1886,7 @@ dependencies = [
 
 [[package]]
 name = "minimap-core"
-version = "26.71.2"
+version = "26.71.5"
 dependencies = [
  "bytemuck",
  "curia",
@@ -1897,7 +1897,7 @@ dependencies = [
 
 [[package]]
 name = "minimap-link"
-version = "26.71.2"
+version = "26.71.5"
 dependencies = [
  "amm-abi",
  "amm-client",
@@ -1919,14 +1919,14 @@ dependencies = [
 
 [[package]]
 name = "minimap-os"
-version = "26.71.2"
+version = "26.71.5"
 dependencies = [
  "windows-sys",
 ]
 
 [[package]]
 name = "minimap-runtime"
-version = "26.71.2"
+version = "26.71.5"
 dependencies = [
  "bytemuck",
  "crossbeam-channel",
@@ -1944,7 +1944,7 @@ dependencies = [
 
 [[package]]
 name = "minimap-store"
-version = "26.71.2"
+version = "26.71.5"
 dependencies = [
  "bytemuck",
  "crossbeam-channel",
@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "minimap-ui"
-version = "26.71.2"
+version = "26.71.5"
 dependencies = [
  "amml-i18n",
  "amml-i18n-tool",
